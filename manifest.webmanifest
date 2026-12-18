@@ -1,0 +1,10 @@
+{
+  "name": "Novena de Aguinaldos",
+  "short_name": "Novena",
+  "description": "App móvil navideña para rezar la Novena colombiana en familia pasando el celular.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0b1e17",
+  "theme_color": "#0b1e17",
+  "lang": "es"
+}

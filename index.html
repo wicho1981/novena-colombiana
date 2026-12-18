@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="noche">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0c1f18" />
+  <title>Novena de Aguinaldos · Pasa el celular</title>
+  <meta name="description" content="App móvil navideña para rezar la Novena de Aguinaldos colombiana en familia, pasando el celular turno por turno." />
+  <meta property="og:title" content="Novena de Aguinaldos · Pasa el celular" />
+  <meta property="og:description" content="Para rezar en familia alrededor del pesebre: oraciones, los 9 días, Gozos con ritmo y villancicos." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="https://wicho1981.github.io/novena-colombiana/pesebre-hero-sm.jpg" />
+  <meta property="og:url" content="https://wicho1981.github.io/novena-colombiana/" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230b1e17'/%3E%3Cpath d='M12 2.5l2.3 6.2L20.5 11l-6.2 2.3L12 19.5l-2.3-6.2L3.5 11l6.2-2.3z' fill='%23eab95c'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <!-- Barra superior compacta -->
+  <header class="topbar" id="topbar">
+    <button class="brand-btn" id="btn-home" type="button" aria-label="Volver al inicio">
+      <svg class="star-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 1.8l2.35 6.85L21.2 11l-6.85 2.35L12 20.2l-2.35-6.85L2.8 11l6.85-2.35L12 1.8z" fill="currentColor" />
+      </svg>
+      <span class="brand-text">Novena</span>
+    </button>
+
+    <div class="topbar-actions">
+      <button class="icon-btn" id="btn-sound" type="button" aria-label="Activar o silenciar sonidos" title="Sonido">
+        <svg id="icon-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+        </svg>
+        <svg id="icon-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+          <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
+          <line x1="23" y1="9" x2="17" y2="15"></line>
+          <line x1="17" y1="9" x2="23" y2="15"></line>
+        </svg>
+      </button>
+
+      <button class="icon-btn" id="btn-font-down" type="button" aria-label="Reducir tamaño de letra" title="Letra más pequeña">
+        <span class="font-chip">A-</span>
+      </button>
+      <button class="icon-btn" id="btn-font-up" type="button" aria-label="Aumentar tamaño de letra" title="Letra más grande">
+        <span class="font-chip">A+</span>
+      </button>
+
+      <button class="icon-btn" id="btn-theme" type="button" aria-label="Cambiar entre modo noche y pergamino" title="Cambiar tema">
+        <svg id="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"></circle>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+        </svg>
+        <svg id="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+        </svg>
+      </button>
+
+      <button class="icon-btn" id="btn-index" type="button" aria-label="Abrir índice de la novena" title="Índice">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7"></line>
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+          <line x1="4" y1="17" x2="14" y2="17"></line>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Barra de progreso de lectura -->
+  <div class="progress-track" id="progress-track" hidden>
+    <div class="progress-fill" id="progress-fill"></div>
+  </div>
+
+  <main class="app-shell" id="app-shell">
+    <!-- VISTA 1: INICIO / CONFIGURACIÓN -->
+    <section class="view view-home active" id="view-home" aria-label="Configuración de la Novena">
+      <div class="hero-card">
+        <img
+          src="./pesebre-hero-sm.jpg"
+          alt="Ilustración cálida de un pesebre colombiano iluminado con farolitos y la estrella de Belén"
+          class="hero-img"
+        />
+        <div class="hero-scrim"></div>
+        <div class="hero-copy">
+          <p class="eyebrow">Colombia · 16 al 24 de diciembre</p>
+          <h1>Novena de Aguinaldos</h1>
+          <p class="hero-sub">En familia, alrededor del pesebre y pasando el celular turno por turno.</p>
+        </div>
+      </div>
+
+      <!-- Selector de Día -->
+      <div class="panel">
+        <div class="panel-head">
+          <h2>¿Qué día rezamos hoy?</h2>
+          <span class="badge-day" id="selected-day-label">Día 3 · 18 dic</span>
+        </div>
+        <div class="day-grid" id="day-grid" role="radiogroup" aria-label="Seleccionar día de la novena"></div>
+        <p class="day-theme-preview" id="day-theme-preview"></p>
+      </div>
+
+      <!-- Participantes (Pasa el celular) -->
+      <div class="panel">
+        <div class="panel-head">
+          <h2>¿Quiénes van a leer?</h2>
+          <button class="text-btn" id="btn-shuffle" type="button" hidden>Revolver turnos</button>
+        </div>
+        <p class="panel-hint">Agrega los nombres para que la app avise a quién pasarle el celular en cada oración y en cada gozo.</p>
+
+        <form class="add-person-form" id="add-person-form" autocomplete="off">
+          <input
+            type="text"
+            id="person-input"
+            class="text-input"
+            placeholder="Ej: Mamá, Carlos, Sofi..."
+            maxlength="24"
+            aria-label="Nombre del participante"
+          />
+          <button type="submit" class="btn-add" id="btn-add-person">Agregar</button>
+        </form>
+
+        <div class="quick-chips" id="quick-chips" aria-label="Sugerencias rápidas">
+          <button type="button" class="chip-ghost" data-name="Mamá">+ Mamá</button>
+          <button type="button" class="chip-ghost" data-name="Papá">+ Papá</button>
+          <button type="button" class="chip-ghost" data-name="Abuela">+ Abuela</button>
+          <button type="button" class="chip-ghost" data-name="Tía">+ Tía</button>
+          <button type="button" class="chip-ghost" data-name="Niños">+ Niños</button>
+        </div>
+
+        <ul class="people-list" id="people-list" aria-label="Lista de lectores"></ul>
+
+        <label class="toggle-row">
+          <input type="checkbox" id="toggle-handoff" checked />
+          <span class="toggle-ui" aria-hidden="true"></span>
+          <span class="toggle-label">Mostrar pantalla de <strong>«Pásale el celular a…»</strong></span>
+        </label>
+
+        <label class="toggle-row">
+          <input type="checkbox" id="toggle-wakelock" checked />
+          <span class="toggle-ui" aria-hidden="true"></span>
+          <span class="toggle-label">Mantener pantalla encendida mientras leemos</span>
+        </label>
+      </div>
+
+      <!-- Botón principal -->
+      <div class="start-dock">
+        <button type="button" class="btn-primary btn-lg" id="btn-start">
+          <span>Comenzar Día 3</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h14"></path>
+            <path d="M13 5l7 7-7 7"></path>
+          </svg>
+        </button>
+        <p class="source-note">
+          Guía de texto: <a href="https://colanta.com/wp-content/uploads/Novena-naviden%CC%83a-colanta-2023-1.pdf" target="_blank" rel="noopener noreferrer">Novena Navideña Colanta 2023</a>
+        </p>
+      </div>
+    </section>
+
+    <!-- VISTA 2: PANTALLA "PÁSALE EL CELULAR A..." -->
+    <section class="view view-handoff" id="view-handoff" aria-live="polite" aria-label="Cambio de turno">
+      <div class="handoff-card">
+        <p class="handoff-kicker" id="handoff-kicker">Siguiente turno</p>
+        <div class="avatar-ring" id="handoff-avatar">M</div>
+        <h2 class="handoff-title">Pásale el celular a</h2>
+        <p class="handoff-name" id="handoff-name">Mamá</p>
+        <div class="handoff-next-box">
+          <span class="handoff-next-label">Le toca leer</span>
+          <strong id="handoff-reading">Consideración del Día 3</strong>
+        </div>
+
+        <button type="button" class="btn-primary btn-lg" id="btn-take-phone">
+          <span>¡Ya lo tengo, vamos a leer!</span>
+        </button>
+
+        <div class="handoff-secondary-row">
+          <button type="button" class="text-btn" id="btn-skip-person">Saltar turno</button>
+          <button type="button" class="text-btn" id="btn-back-from-handoff">Volver atrás</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VISTA 3: LECTOR PRINCIPAL -->
+    <section class="view view-reader" id="view-reader" aria-label="Lectura de la Novena">
+      <div class="reader-meta">
+        <span class="step-pill" id="step-pill">Paso 1 de 7</span>
+        <span class="reader-pill" id="reader-pill" hidden>
+          <span class="reader-dot" id="reader-dot"></span>
+          <span id="reader-name-badge">Mamá</span>
+        </span>
+      </div>
+
+      <article class="reading-card" id="reading-card">
+        <!-- Se inyecta dinámicamente -->
+      </article>
+
+      <!-- Barra de instrumentos para Gozos y Villancicos -->
+      <div class="rhythm-bar" id="rhythm-bar" hidden>
+        <span class="rhythm-label">Acompaña el coro:</span>
+        <div class="rhythm-btns">
+          <button type="button" class="inst-btn" id="btn-maraca" data-inst="maraca">
+            <span class="inst-emoji" aria-hidden="true">🪇</span>
+            <span>Maraca</span>
+          </button>
+          <button type="button" class="inst-btn" id="btn-pandereta" data-inst="pandereta">
+            <span class="inst-emoji" aria-hidden="true">🪘</span>
+            <span>Pandereta</span>
+          </button>
+          <button type="button" class="inst-btn" id="btn-campana" data-inst="campana">
+            <span class="inst-emoji" aria-hidden="true">🔔</span>
+            <span>Campana</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Controles inferiores de navegación -->
+      <nav class="reader-nav" aria-label="Navegación de pasos">
+        <button type="button" class="btn-secondary" id="btn-prev" aria-label="Paso anterior">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 12H5"></path>
+            <path d="M11 19l-7-7 7-7"></path>
+          </svg>
+          <span>Anterior</span>
+        </button>
+        <button type="button" class="btn-primary" id="btn-next">
+          <span id="btn-next-label">Siguiente</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h14"></path>
+            <path d="M13 5l7 7-7 7"></path>
+          </svg>
+        </button>
+      </nav>
+    </section>
+
+    <!-- VISTA 4: CIERRE FESTIVO -->
+    <section class="view view-finish" id="view-finish" aria-label="Novena finalizada">
+      <div class="finish-card">
+        <canvas class="confetti-canvas" id="confetti-canvas" aria-hidden="true"></canvas>
+        <div class="finish-star" aria-hidden="true">
+          <svg viewBox="0 0 48 48">
+            <path d="M24 3l4.9 14.1L43 22l-14.1 4.9L24 41l-4.9-14.1L5 22l14.1-4.9L24 3z" fill="currentColor" />
+          </svg>
+        </div>
+        <p class="eyebrow" id="finish-day-label">Día 3 completado</p>
+        <h2>¡Feliz Novena!</h2>
+        <p class="finish-copy">Gracias por rezar juntos y compartir este momento alrededor del pesebre. Ahora sí… ¡a los buñuelos, la natilla y los abrazos!</p>
+
+        <div class="completed-strip" id="completed-strip" aria-label="Progreso de los 9 días"></div>
+
+        <div class="finish-actions">
+          <button type="button" class="btn-primary btn-lg" id="btn-sing-more">
+            <span>Cantar otro villancico</span>
+          </button>
+          <button type="button" class="btn-secondary btn-lg" id="btn-finish-home">
+            <span>Volver al inicio</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Cajón lateral: Índice rápido -->
+  <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+  <aside class="index-drawer" id="index-drawer" aria-label="Índice de la novena" hidden>
+    <div class="drawer-head">
+      <h2>Índice de la Novena</h2>
+      <button class="icon-btn" id="btn-close-index" type="button" aria-label="Cerrar índice">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-section">
+        <h3>Orden de hoy</h3>
+        <div class="drawer-list" id="drawer-steps"></div>
+      </div>
+      <div class="drawer-section">
+        <h3>Cambiar día (16 – 24 dic)</h3>
+        <div class="drawer-days" id="drawer-days"></div>
+      </div>
+      <div class="drawer-section">
+        <h3>Ir directo a un villancico</h3>
+        <div class="drawer-list" id="drawer-villancicos"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Toast suave -->
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="./novena-data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
