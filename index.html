@@ -4,10 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0c1f18" />
-  <title>Novena de Aguinaldos · Pasa el celular</title>
-  <meta name="description" content="App móvil navideña para rezar la Novena de Aguinaldos colombiana en familia, pasando el celular turno por turno." />
-  <meta property="og:title" content="Novena de Aguinaldos · Pasa el celular" />
-  <meta property="og:description" content="Para rezar en familia alrededor del pesebre: oraciones, los 9 días, Gozos con ritmo y villancicos." />
+  <title>Novena de Aguinaldos · En vivo y Pasa el celular</title>
+  <meta name="description" content="App móvil navideña para rezar la Novena de Aguinaldos colombiana en familia o remoto en sala en vivo con amigos, con instrumentos reales." />
+  <meta property="og:title" content="Novena de Aguinaldos · Sala en vivo" />
+  <meta property="og:description" content="Conéctate con tu familia o amigos como en Quizizz y recen la Novena colombiana al tiempo, con maraca, pandereta, cascabeles y güiro reales." />
   <meta property="og:type" content="website" />
   <meta property="og:image" content="https://wicho1981.github.io/novena-colombiana/pesebre-hero-sm.jpg" />
   <meta property="og:url" content="https://wicho1981.github.io/novena-colombiana/" />
@@ -15,11 +15,13 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230b1e17'/%3E%3Cpath d='M12 2.5l2.3 6.2L20.5 11l-6.2 2.3L12 19.5l-2.3-6.2L3.5 11l6.2-2.3z' fill='%23eab95c'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div class="ambient-glow" aria-hidden="true"></div>
+  <!-- Capa de burbujas flotantes para instrumentos y reacciones en vivo -->
+  <div class="floating-layer" id="floating-layer" aria-hidden="true"></div>
 
   <!-- Barra superior compacta -->
   <header class="topbar" id="topbar">
@@ -28,6 +30,7 @@
         <path d="M12 1.8l2.35 6.85L21.2 11l-6.85 2.35L12 20.2l-2.35-6.85L2.8 11l6.85-2.35L12 1.8z" fill="currentColor" />
       </svg>
       <span class="brand-text">Novena</span>
+      <span class="live-dot-badge" id="topbar-live-badge" hidden>EN VIVO</span>
     </button>
 
     <div class="topbar-actions">
@@ -71,13 +74,13 @@
     </div>
   </header>
 
-  <!-- Barra de progreso de lectura -->
+  <!-- Barra de progreso -->
   <div class="progress-track" id="progress-track" hidden>
     <div class="progress-fill" id="progress-fill"></div>
   </div>
 
   <main class="app-shell" id="app-shell">
-    <!-- VISTA 1: INICIO / CONFIGURACIÓN -->
+    <!-- VISTA 1: INICIO / SELECCIÓN DE MODO -->
     <section class="view view-home active" id="view-home" aria-label="Configuración de la Novena">
       <div class="hero-card">
         <img
@@ -89,11 +92,23 @@
         <div class="hero-copy">
           <p class="eyebrow">Colombia · 16 al 24 de diciembre</p>
           <h1>Novena de Aguinaldos</h1>
-          <p class="hero-sub">En familia, alrededor del pesebre y pasando el celular turno por turno.</p>
+          <p class="hero-sub">En casa pasando el celular o en sala en vivo con amigos, todos al tiempo.</p>
         </div>
       </div>
 
-      <!-- Selector de Día -->
+      <!-- Selector de modo -->
+      <div class="mode-switch" role="tablist" aria-label="Elegir modo de la novena">
+        <button type="button" class="mode-tab active" id="tab-mode-local" role="tab" aria-selected="true">
+          <span class="mode-title">Pasa el celular</span>
+          <span class="mode-sub">En el mismo lugar</span>
+        </button>
+        <button type="button" class="mode-tab" id="tab-mode-live" role="tab" aria-selected="false">
+          <span class="mode-title">Sala en vivo</span>
+          <span class="mode-sub">Remoto tipo Quizizz</span>
+        </button>
+      </div>
+
+      <!-- Selector de Día (compartido) -->
       <div class="panel">
         <div class="panel-head">
           <h2>¿Qué día rezamos hoy?</h2>
@@ -103,65 +118,158 @@
         <p class="day-theme-preview" id="day-theme-preview"></p>
       </div>
 
-      <!-- Participantes (Pasa el celular) -->
-      <div class="panel">
-        <div class="panel-head">
-          <h2>¿Quiénes van a leer?</h2>
-          <button class="text-btn" id="btn-shuffle" type="button" hidden>Revolver turnos</button>
+      <!-- PANEL MODO LOCAL -->
+      <div id="panel-mode-local">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>¿Quiénes van a leer?</h2>
+            <button class="text-btn" id="btn-shuffle" type="button" hidden>Revolver turnos</button>
+          </div>
+          <p class="panel-hint">Agrega los nombres para que la app avise a quién pasarle el celular en cada oración y en cada gozo.</p>
+
+          <form class="add-person-form" id="add-person-form" autocomplete="off">
+            <input
+              type="text"
+              id="person-input"
+              class="text-input"
+              placeholder="Ej: Mamá, Carlos, Sofi..."
+              maxlength="24"
+              aria-label="Nombre del participante"
+            />
+            <button type="submit" class="btn-add" id="btn-add-person">Agregar</button>
+          </form>
+
+          <div class="quick-chips" id="quick-chips" aria-label="Sugerencias rápidas">
+            <button type="button" class="chip-ghost" data-name="Mamá">+ Mamá</button>
+            <button type="button" class="chip-ghost" data-name="Papá">+ Papá</button>
+            <button type="button" class="chip-ghost" data-name="Abuela">+ Abuela</button>
+            <button type="button" class="chip-ghost" data-name="Tía">+ Tía</button>
+            <button type="button" class="chip-ghost" data-name="Niños">+ Niños</button>
+          </div>
+
+          <ul class="people-list" id="people-list" aria-label="Lista de lectores"></ul>
+
+          <label class="toggle-row">
+            <input type="checkbox" id="toggle-handoff" checked />
+            <span class="toggle-ui" aria-hidden="true"></span>
+            <span class="toggle-label">Mostrar pantalla de <strong>«Pásale el celular a…»</strong></span>
+          </label>
+
+          <label class="toggle-row">
+            <input type="checkbox" id="toggle-wakelock" checked />
+            <span class="toggle-ui" aria-hidden="true"></span>
+            <span class="toggle-label">Mantener pantalla encendida mientras leemos</span>
+          </label>
         </div>
-        <p class="panel-hint">Agrega los nombres para que la app avise a quién pasarle el celular en cada oración y en cada gozo.</p>
 
-        <form class="add-person-form" id="add-person-form" autocomplete="off">
-          <input
-            type="text"
-            id="person-input"
-            class="text-input"
-            placeholder="Ej: Mamá, Carlos, Sofi..."
-            maxlength="24"
-            aria-label="Nombre del participante"
-          />
-          <button type="submit" class="btn-add" id="btn-add-person">Agregar</button>
-        </form>
-
-        <div class="quick-chips" id="quick-chips" aria-label="Sugerencias rápidas">
-          <button type="button" class="chip-ghost" data-name="Mamá">+ Mamá</button>
-          <button type="button" class="chip-ghost" data-name="Papá">+ Papá</button>
-          <button type="button" class="chip-ghost" data-name="Abuela">+ Abuela</button>
-          <button type="button" class="chip-ghost" data-name="Tía">+ Tía</button>
-          <button type="button" class="chip-ghost" data-name="Niños">+ Niños</button>
+        <div class="start-dock">
+          <button type="button" class="btn-primary btn-lg" id="btn-start">
+            <span>Comenzar Día 3</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14"></path>
+              <path d="M13 5l7 7-7 7"></path>
+            </svg>
+          </button>
         </div>
-
-        <ul class="people-list" id="people-list" aria-label="Lista de lectores"></ul>
-
-        <label class="toggle-row">
-          <input type="checkbox" id="toggle-handoff" checked />
-          <span class="toggle-ui" aria-hidden="true"></span>
-          <span class="toggle-label">Mostrar pantalla de <strong>«Pásale el celular a…»</strong></span>
-        </label>
-
-        <label class="toggle-row">
-          <input type="checkbox" id="toggle-wakelock" checked />
-          <span class="toggle-ui" aria-hidden="true"></span>
-          <span class="toggle-label">Mantener pantalla encendida mientras leemos</span>
-        </label>
       </div>
 
-      <!-- Botón principal -->
-      <div class="start-dock">
-        <button type="button" class="btn-primary btn-lg" id="btn-start">
-          <span>Comenzar Día 3</span>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M5 12h14"></path>
-            <path d="M13 5l7 7-7 7"></path>
-          </svg>
-        </button>
-        <p class="source-note">
-          Guía de texto: <a href="https://colanta.com/wp-content/uploads/Novena-naviden%CC%83a-colanta-2023-1.pdf" target="_blank" rel="noopener noreferrer">Novena Navideña Colanta 2023</a>
-        </p>
+      <!-- PANEL MODO SALA EN VIVO -->
+      <div id="panel-mode-live" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Entra o crea una sala</h2>
+            <span class="badge-live-tag">Gratis · Sin cuenta</span>
+          </div>
+          <p class="panel-hint">Todos ven la misma oración y gozo al mismo tiempo, con turnos y maracas/panderetas en vivo.</p>
+
+          <label class="field-label" for="live-my-name">Tu nombre</label>
+          <input
+            type="text"
+            id="live-my-name"
+            class="text-input full-width"
+            placeholder="Ej: Cristian, Laura, Camilo..."
+            maxlength="24"
+          />
+
+          <div class="live-actions-grid">
+            <button type="button" class="btn-primary" id="btn-create-room">
+              <span>Crear sala nueva</span>
+            </button>
+          </div>
+
+          <div class="or-divider"><span>o únete con un código</span></div>
+
+          <form class="join-room-form" id="join-room-form" autocomplete="off">
+            <input
+              type="text"
+              id="live-room-code"
+              class="text-input code-input"
+              placeholder="Ej: VELA2"
+              maxlength="8"
+              aria-label="Código de sala"
+            />
+            <button type="submit" class="btn-secondary" id="btn-join-room">Unirme</button>
+          </form>
+
+          <p class="live-error" id="live-home-error" role="alert" hidden></p>
+          <p class="live-tip">Tip: para escucharse mientras rezan, pongan la llamada de WhatsApp, Meet o Discord de fondo.</p>
+        </div>
+      </div>
+
+      <p class="source-note">
+        Guía de texto: <a href="https://colanta.com/wp-content/uploads/Novena-naviden%CC%83a-colanta-2023-1.pdf" target="_blank" rel="noopener noreferrer">Novena Navideña Colanta 2023</a> · Audios reales CC0
+      </p>
+    </section>
+
+    <!-- VISTA 1B: LOBBY DE SALA EN VIVO -->
+    <section class="view view-lobby" id="view-lobby" aria-label="Sala en vivo">
+      <div class="lobby-card">
+        <p class="eyebrow" id="lobby-role-label">Sala en vivo lista</p>
+        <div class="room-code-box">
+          <span class="room-code-label">Código para compartir</span>
+          <strong class="room-code-value" id="lobby-code-display">VELA2</strong>
+        </div>
+
+        <div class="share-row">
+          <button type="button" class="btn-secondary share-btn" id="btn-copy-code">Copiar código</button>
+          <button type="button" class="btn-secondary share-btn" id="btn-copy-link">Copiar enlace</button>
+          <button type="button" class="btn-whatsapp share-btn" id="btn-share-whatsapp">WhatsApp</button>
+        </div>
+
+        <div class="lobby-status" id="lobby-status">Conectando…</div>
+
+        <div class="lobby-members-wrap">
+          <div class="panel-head" style="margin-bottom:8px">
+            <h3 class="lobby-subtitle">Conectados (<span id="lobby-count">1</span>)</h3>
+            <span class="badge-day" id="lobby-day-pill">Día 3</span>
+          </div>
+          <ul class="lobby-members" id="lobby-members"></ul>
+        </div>
+
+        <div id="lobby-host-controls" hidden>
+          <label class="toggle-row" style="margin-bottom:14px">
+            <input type="checkbox" id="toggle-anyone-advance" />
+            <span class="toggle-ui" aria-hidden="true"></span>
+            <span class="toggle-label">Permitir que cualquiera avance a la siguiente oración</span>
+          </label>
+          <button type="button" class="btn-primary btn-lg" id="btn-host-start-live">
+            <span>¡Comenzar Novena juntos!</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14"></path>
+              <path d="M13 5l7 7-7 7"></path>
+            </svg>
+          </button>
+        </div>
+
+        <div id="lobby-guest-waiting" class="guest-waiting-box" hidden>
+          Esperando a que el anfitrión empiece la Novena…
+        </div>
+
+        <button type="button" class="text-btn" id="btn-leave-lobby" style="margin-top:12px">Salir de la sala</button>
       </div>
     </section>
 
-    <!-- VISTA 2: PANTALLA "PÁSALE EL CELULAR A..." -->
+    <!-- VISTA 2: PANTALLA "PÁSALE EL CELULAR A..." (solo modo local) -->
     <section class="view view-handoff" id="view-handoff" aria-live="polite" aria-label="Cambio de turno">
       <div class="handoff-card">
         <p class="handoff-kicker" id="handoff-kicker">Siguiente turno</p>
@@ -188,36 +296,61 @@
     <section class="view view-reader" id="view-reader" aria-label="Lectura de la Novena">
       <div class="reader-meta">
         <span class="step-pill" id="step-pill">Paso 1 de 7</span>
+        <span class="live-room-chip" id="reader-live-chip" hidden>
+          <span class="live-pulse"></span>
+          <span id="reader-live-chip-text">VELA2 · 1</span>
+        </span>
         <span class="reader-pill" id="reader-pill" hidden>
           <span class="reader-dot" id="reader-dot"></span>
           <span id="reader-name-badge">Mamá</span>
         </span>
       </div>
 
+      <!-- Banner especial cuando en Sala en Vivo te toca leer a TI -->
+      <div class="your-turn-banner" id="your-turn-banner" hidden>
+        <span>¡Te toca leer esta parte!</span>
+      </div>
+
       <article class="reading-card" id="reading-card">
-        <!-- Se inyecta dinámicamente -->
+        <!-- Dinámico -->
       </article>
 
-      <!-- Barra de instrumentos para Gozos y Villancicos -->
+      <!-- Barra de instrumentos reales + reacciones en vivo -->
       <div class="rhythm-bar" id="rhythm-bar" hidden>
-        <span class="rhythm-label">Acompaña el coro:</span>
+        <div class="rhythm-head">
+          <span class="rhythm-label">Acompaña con instrumentos reales:</span>
+          <button type="button" class="tiny-toggle" id="btn-remote-sfx" hidden title="Escuchar los instrumentos de otros en la sala">
+            Otros: ON
+          </button>
+        </div>
         <div class="rhythm-btns">
-          <button type="button" class="inst-btn" id="btn-maraca" data-inst="maraca">
-            <span class="inst-emoji" aria-hidden="true">🪇</span>
+          <button type="button" class="inst-btn" data-inst="maraca">
+            <span aria-hidden="true">🪇</span>
             <span>Maraca</span>
           </button>
-          <button type="button" class="inst-btn" id="btn-pandereta" data-inst="pandereta">
-            <span class="inst-emoji" aria-hidden="true">🪘</span>
+          <button type="button" class="inst-btn" data-inst="pandereta">
+            <span aria-hidden="true">🪘</span>
             <span>Pandereta</span>
           </button>
-          <button type="button" class="inst-btn" id="btn-campana" data-inst="campana">
-            <span class="inst-emoji" aria-hidden="true">🔔</span>
-            <span>Campana</span>
+          <button type="button" class="inst-btn" data-inst="cascabel">
+            <span aria-hidden="true">🔔</span>
+            <span>Cascabel</span>
           </button>
+          <button type="button" class="inst-btn" data-inst="guiro">
+            <span aria-hidden="true">🎶</span>
+            <span>Güiro</span>
+          </button>
+        </div>
+        <div class="reactions-row" id="live-reactions-row" hidden>
+          <button type="button" class="react-btn" data-emoji="✨" aria-label="Enviar estrella">✨</button>
+          <button type="button" class="react-btn" data-emoji="❤️" aria-label="Enviar corazón">❤️</button>
+          <button type="button" class="react-btn" data-emoji="🙏" aria-label="Enviar amén">🙏</button>
+          <button type="button" class="react-btn" data-emoji="👏" aria-label="Enviar aplauso">👏</button>
+          <button type="button" class="react-btn" data-emoji="🎄" aria-label="Enviar árbol">🎄</button>
         </div>
       </div>
 
-      <!-- Controles inferiores de navegación -->
+      <!-- Controles de navegación -->
       <nav class="reader-nav" aria-label="Navegación de pasos">
         <button type="button" class="btn-secondary" id="btn-prev" aria-label="Paso anterior">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -234,6 +367,7 @@
           </svg>
         </button>
       </nav>
+      <p class="sync-hint" id="guest-sync-hint" hidden>Sincronizado con el anfitrión · Puedes tocar los instrumentos y reacciones en vivo.</p>
     </section>
 
     <!-- VISTA 4: CIERRE FESTIVO -->
@@ -276,6 +410,13 @@
       </button>
     </div>
     <div class="drawer-body">
+      <div class="drawer-section" id="drawer-live-section" hidden>
+        <h3>Sala en vivo</h3>
+        <button type="button" class="drawer-item" id="btn-drawer-leave-live">
+          <span>Salir de la sala</span>
+          <span>×</span>
+        </button>
+      </div>
       <div class="drawer-section">
         <h3>Orden de hoy</h3>
         <div class="drawer-list" id="drawer-steps"></div>
@@ -291,10 +432,12 @@
     </div>
   </aside>
 
-  <!-- Toast suave -->
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
   <script src="./novena-data.js"></script>
+  <script src="./audio-engine.js"></script>
+  <script src="./live-room.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

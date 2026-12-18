@@ -1,6 +1,7 @@
 (() => {
   const DATA = window.NOVENA_DATA;
-  const STORAGE_KEY = "novena_colombiana_state_v1";
+  const audio = window.novenaAudio;
+  const STORAGE_KEY = "novena_colombiana_state_v2";
 
   const AVATAR_COLORS = [
     "#b83c32",
@@ -13,23 +14,27 @@
     "#5d6d47"
   ];
 
-  // Determinar día automático según la fecha (16–24 de diciembre)
+  const INST_EMOJIS = {
+    maraca: "🪇",
+    pandereta: "🪘",
+    cascabel: "🔔",
+    guiro: "🎶"
+  };
+
   function detectDefaultDay() {
     const now = new Date();
-    const m = now.getMonth(); // 11 = diciembre
-    const d = now.getDate();
-    if (m === 11 && d >= 16 && d <= 24) {
-      return d - 15;
+    if (now.getMonth() === 11 && now.getDate() >= 16 && now.getDate() <= 24) {
+      return now.getDate() - 15;
     }
     return 1;
   }
 
   function loadState() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("novena_colombiana_state_v1");
       if (raw) return JSON.parse(raw);
     } catch {
-      // Ignorar errores de almacenamiento
+      // Ignorar
     }
     return {};
   }
@@ -43,22 +48,34 @@
     theme: persisted.theme === "dia" ? "dia" : "noche",
     fontScale: typeof persisted.fontScale === "number" ? persisted.fontScale : 1,
     soundEnabled: persisted.soundEnabled !== false,
+    remoteSfxEnabled: persisted.remoteSfxEnabled !== false,
     handoffEnabled: persisted.handoffEnabled !== false,
     wakeLockEnabled: persisted.wakeLockEnabled !== false,
-    // Estado de sesión de lectura
-    view: "home", // home | handoff | reader | finish
-    stepIndex: 0, // 0..6
-    gozoIndex: -1, // -1 = intro coro, 0..10 = estrofa, 11 = cierre
-    gozoViewMode: "single", // single | all
+    myLiveName: typeof persisted.myLiveName === "string" ? persisted.myLiveName : "",
+    homeMode: "local", // local | live
+    // Sesión
+    view: "home", // home | lobby | handoff | reader | finish
+    stepIndex: 0,
+    gozoIndex: -1,
+    gozoViewMode: "single",
     songIndex: 0,
     turnCursor: 0,
-    pendingTarget: null, // { stepIndex, gozoIndex }
-    beadStates: {} // { stepId: [bool, bool, bool] }
+    pendingTarget: null,
+    beadStates: {},
+    lastNotifiedTurnKey: ""
   };
 
-  let audioCtx = null;
   let wakeLockRef = null;
   let toastTimer = null;
+  const $ = (id) => document.getElementById(id);
+
+  const views = {
+    home: $("view-home"),
+    lobby: $("view-lobby"),
+    handoff: $("view-handoff"),
+    reader: $("view-reader"),
+    finish: $("view-finish")
+  };
 
   function saveState() {
     try {
@@ -71,8 +88,10 @@
           theme: state.theme,
           fontScale: state.fontScale,
           soundEnabled: state.soundEnabled,
+          remoteSfxEnabled: state.remoteSfxEnabled,
           handoffEnabled: state.handoffEnabled,
-          wakeLockEnabled: state.wakeLockEnabled
+          wakeLockEnabled: state.wakeLockEnabled,
+          myLiveName: state.myLiveName
         })
       );
     } catch {
@@ -80,17 +99,22 @@
     }
   }
 
-  // Elementos del DOM
-  const $ = (id) => document.getElementById(id);
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
 
-  const views = {
-    home: $("view-home"),
-    handoff: $("view-handoff"),
-    reader: $("view-reader"),
-    finish: $("view-finish")
-  };
+  function avatarColorFor(name) {
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) {
+      hash = (hash * 31 + name.charCodeAt(i)) % AVATAR_COLORS.length;
+    }
+    return AVATAR_COLORS[hash];
+  }
 
-  // Orden litúrgico tradicional colombiano
   function getSteps() {
     const dayObj = DATA.days[state.day - 1];
     return [
@@ -104,135 +128,282 @@
     ];
   }
 
-  // Audio sintetizado suave con Web Audio API (sin archivos externos)
-  function ensureAudio() {
-    if (!state.soundEnabled) return null;
-    if (!audioCtx) {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return null;
-      audioCtx = new Ctx();
+  // ===== SALA EN VIVO (TIPO QUIZIZZ) =====
+  const liveRoom = new window.NovenaLiveRoom({
+    onStatus: (info) => handleLiveStatus(info),
+    onMembers: (members, event) => handleLiveMembers(members, event),
+    onStateSync: (remoteState) => applyRemoteState(remoteState),
+    onReaction: (payload, isLocal) => handleReaction(payload, isLocal),
+    onGuestAction: (evt) => handleGuestAction(evt),
+    onHostLeft: () => {
+      showToast("El anfitrión cerró la sala");
+      setView("home");
+      renderHome();
+      updateLiveChrome();
     }
-    if (audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
+  });
+
+  function isLive() {
+    return liveRoom.isActive();
+  }
+
+  function isHost() {
+    return liveRoom.isHost();
+  }
+
+  function currentMembersList() {
+    return isLive() ? liveRoom.members : state.participants.map((name, i) => ({ id: `local-${i}`, name, isHost: i === 0 }));
+  }
+
+  function currentReaderObj() {
+    const list = currentMembersList();
+    if (!list.length) return null;
+    const idx = ((state.turnCursor % list.length) + list.length) % list.length;
+    return list[idx];
+  }
+
+  function isMyTurn() {
+    if (!isLive()) return false;
+    const r = currentReaderObj();
+    return Boolean(r && r.id === liveRoom.myId);
+  }
+
+  function canControlNavigation() {
+    if (!isLive()) return true;
+    if (isHost()) return true;
+    return Boolean(liveRoom.anyoneCanAdvance || isMyTurn());
+  }
+
+  function buildSyncPayload() {
+    return {
+      view: state.view === "lobby" ? "lobby" : state.view === "finish" ? "finish" : "reader",
+      day: state.day,
+      stepIndex: state.stepIndex,
+      gozoIndex: state.gozoIndex,
+      gozoViewMode: state.gozoViewMode,
+      songIndex: state.songIndex,
+      turnCursor: state.turnCursor,
+      beadStates: state.beadStates
+    };
+  }
+
+  function broadcastIfHost() {
+    if (isLive() && isHost()) {
+      liveRoom.syncState(buildSyncPayload());
     }
-    return audioCtx;
   }
 
-  function playChime(freq = 659.25, duration = 0.45) {
-    const ctx = ensureAudio();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc2.type = "triangle";
-    osc.frequency.setValueAtTime(freq, now);
-    osc2.frequency.setValueAtTime(freq * 1.5, now);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.11, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-    osc.connect(gain);
-    osc2.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc2.start(now);
-    osc.stop(now + duration + 0.04);
-    osc2.stop(now + duration + 0.04);
+  function handleLiveStatus({ status, message }) {
+    const errEl = $("live-home-error");
+    const statusEl = $("lobby-status");
+
+    if (status === "error") {
+      if (state.view === "home") {
+        errEl.textContent = message;
+        errEl.hidden = false;
+      } else {
+        showToast(message || "Error de conexión");
+      }
+      if (statusEl) statusEl.textContent = message || "Sin conexión";
+    } else if (status === "connecting") {
+      errEl.hidden = true;
+      if (statusEl) statusEl.textContent = message || "Conectando…";
+    } else if (status === "connected") {
+      errEl.hidden = true;
+      if (statusEl) statusEl.textContent = `● ${message || "Conectado"}`;
+      if (state.view === "home") {
+        renderLobby();
+        setView("lobby");
+      }
+    }
+    updateLiveChrome();
   }
 
-  function playTurnBell() {
-    playChime(587.33, 0.36);
-    setTimeout(() => playChime(880, 0.55), 110);
+  function handleLiveMembers(members, event = {}) {
+    if (event.joined) {
+      audio.playJoinChime();
+      showToast(`${event.joined} se unió a la sala`);
+      if (isHost()) {
+        broadcastIfHost();
+      }
+    } else if (event.left) {
+      showToast(`${event.left} salió de la sala`);
+      if (isHost() && members.length > 0 && state.turnCursor >= members.length) {
+        state.turnCursor = 0;
+        broadcastIfHost();
+      }
+    }
+    if (state.view === "lobby") renderLobby();
+    if (state.view === "reader") renderReader();
+    updateLiveChrome();
   }
 
-  function playCelebration() {
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((n, idx) => {
-      setTimeout(() => playChime(n, 0.7), idx * 120);
+  function applyRemoteState(remote) {
+    if (!remote) return;
+    const prevKey = `${state.stepIndex}-${state.gozoIndex}-${state.turnCursor}-${state.view}`;
+    state.day = Number(remote.day) || state.day;
+    state.stepIndex = Number(remote.stepIndex) || 0;
+    state.gozoIndex = typeof remote.gozoIndex === "number" ? remote.gozoIndex : -1;
+    state.gozoViewMode = remote.gozoViewMode === "all" ? "all" : "single";
+    state.songIndex = Number(remote.songIndex) || 0;
+    state.turnCursor = Number(remote.turnCursor) || 0;
+    state.beadStates = remote.beadStates || {};
+
+    const nextKey = `${state.stepIndex}-${state.gozoIndex}-${state.turnCursor}-${remote.view}`;
+
+    if (remote.view === "lobby") {
+      renderLobby();
+      if (state.view !== "lobby") setView("lobby");
+    } else if (remote.view === "finish") {
+      if (state.view !== "finish") finishNovena(false);
+    } else {
+      renderReader();
+      if (state.view !== "reader") setView("reader");
+      updateProgressBar();
+
+      // Si ahora le toca leer a este invitado, sonar campanita + vibración suave
+      if (prevKey !== nextKey && isMyTurn() && getSteps()[state.stepIndex].type !== "villancicos") {
+        const turnKey = `${state.stepIndex}-${state.gozoIndex}-${state.turnCursor}`;
+        if (state.lastNotifiedTurnKey !== turnKey) {
+          state.lastNotifiedTurnKey = turnKey;
+          audio.playTurnBell();
+          if (navigator.vibrate) {
+            try { navigator.vibrate([110, 50, 110]); } catch {}
+          }
+        }
+      }
+    }
+    updateLiveChrome();
+  }
+
+  function handleGuestAction({ fromId, action, payload }) {
+    if (!isHost()) return;
+    const readerObj = currentReaderObj();
+    const isGuestTurn = Boolean(readerObj && readerObj.id === fromId);
+    if (action === "next" && (liveRoom.anyoneCanAdvance || isGuestTurn)) {
+      handleNext(true);
+    } else if (action === "prev" && (liveRoom.anyoneCanAdvance || isGuestTurn)) {
+      handlePrev(true);
+    } else if (action === "bead") {
+      const { prayerId, idx } = payload || {};
+      if (prayerId && typeof idx === "number") {
+        if (!state.beadStates[prayerId]) state.beadStates[prayerId] = [false, false, false];
+        state.beadStates[prayerId][idx] = !state.beadStates[prayerId][idx];
+        renderReader();
+        broadcastIfHost();
+      }
+    } else if (action === "song") {
+      if (typeof payload.songIndex === "number") {
+        state.songIndex = payload.songIndex;
+        renderReader();
+        broadcastIfHost();
+      }
+    } else if (action === "gozoMode") {
+      state.gozoViewMode = state.gozoViewMode === "all" ? "single" : "all";
+      renderReader();
+      updateProgressBar();
+      broadcastIfHost();
+    }
+  }
+
+  function handleReaction(payload, isLocal) {
+    if (!payload) return;
+    if (payload.kind === "inst") {
+      const icon = INST_EMOJIS[payload.value] || "🎵";
+      spawnFloatingBubble(`${escapeHtml(payload.name || "")} ${icon}`);
+      if (!isLocal && state.remoteSfxEnabled) {
+        audio.playInstrument(payload.value, true);
+      }
+    } else if (payload.kind === "emoji") {
+      spawnFloatingBubble(`${escapeHtml(payload.name || "")} ${escapeHtml(payload.value || "✨")}`);
+      if (!isLocal && state.remoteSfxEnabled) {
+        audio.play("chimeTurn", { volume: 0.14, pitchJitter: 0.06, remote: true });
+      }
+    }
+  }
+
+  function spawnFloatingBubble(html) {
+    const layer = $("floating-layer");
+    if (!layer) return;
+    const el = document.createElement("div");
+    el.className = "float-bubble";
+    const leftPct = 16 + Math.random() * 68;
+    el.style.left = `${leftPct}%`;
+    el.innerHTML = html;
+    layer.appendChild(el);
+    setTimeout(() => el.remove(), 2200);
+  }
+
+  function updateLiveChrome() {
+    const active = isLive();
+    $("topbar-live-badge").hidden = !active;
+    $("drawer-live-section").hidden = !active;
+    $("reader-live-chip").hidden = !active;
+    $("live-reactions-row").hidden = !active;
+    $("btn-remote-sfx").hidden = !active;
+    $("btn-remote-sfx").textContent = state.remoteSfxEnabled ? "Otros: ON" : "Otros: OFF";
+    if (active) {
+      $("reader-live-chip-text").textContent = `${liveRoom.code} · ${liveRoom.members.length}`;
+    }
+  }
+
+  // ===== LOBBY =====
+  function renderLobby() {
+    $("lobby-role-label").textContent = isHost() ? "Eres el anfitrión · Sala abierta" : "Te uniste a la sala en vivo";
+    $("lobby-code-display").textContent = liveRoom.code || "-----";
+    $("lobby-day-pill").textContent = `Día ${state.day}`;
+    $("lobby-count").textContent = String(liveRoom.members.length || 1);
+    $("lobby-host-controls").hidden = !isHost();
+    $("lobby-guest-waiting").hidden = isHost();
+    $("toggle-anyone-advance").checked = liveRoom.anyoneCanAdvance;
+
+    const ul = $("lobby-members");
+    ul.innerHTML = "";
+    liveRoom.members.forEach((m) => {
+      const li = document.createElement("li");
+      li.className = "lobby-member" + (m.id === liveRoom.myId ? " is-me" : "");
+      const color = avatarColorFor(m.name);
+      li.innerHTML = `
+        <span class="person-avatar" style="background:${color}">${escapeHtml(m.name.charAt(0).toUpperCase())}</span>
+        <span>${escapeHtml(m.name)}${m.id === liveRoom.myId ? " (tú)" : ""}</span>
+        ${m.isHost ? `<span class="host-crown">Anfitrión</span>` : ""}
+      `;
+      ul.appendChild(li);
     });
   }
 
-  function playNoiseBurst(filterFreq, duration, volume) {
-    const ctx = ensureAudio();
-    if (!ctx) return;
-    const bufferSize = Math.floor(ctx.sampleRate * duration);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.32));
-    }
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = "highpass";
-    filter.frequency.value = filterFreq;
-
-    const gain = ctx.createGain();
-    gain.gain.value = volume;
-
-    source.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    source.start();
+  function roomShareUrl() {
+    const base = window.location.origin + window.location.pathname;
+    return `${base}?sala=${encodeURIComponent(liveRoom.code)}`;
   }
 
-  function playInstrument(inst) {
-    if (!state.soundEnabled) {
-      showToast("Sonido silenciado · Actívalo arriba 🔔");
-      return;
-    }
-    if (inst === "maraca") {
-      playNoiseBurst(4200, 0.085, 0.16);
-      setTimeout(() => playNoiseBurst(5200, 0.07, 0.11), 65);
-    } else if (inst === "pandereta") {
-      playNoiseBurst(3000, 0.14, 0.2);
-      playChime(1480, 0.09);
-    } else if (inst === "campana") {
-      playChime(1046.5, 0.6);
-      playChime(2093, 0.38);
-    }
-  }
-
-  // Wake lock para mantener la pantalla encendida en lectura
+  // ===== WAKE LOCK =====
   async function updateWakeLock() {
-    const shouldHold = state.wakeLockEnabled && (state.view === "reader" || state.view === "handoff");
+    const shouldHold = state.wakeLockEnabled && (state.view === "reader" || state.view === "handoff" || state.view === "lobby");
     if (shouldHold && "wakeLock" in navigator) {
       if (!wakeLockRef) {
         try {
           wakeLockRef = await navigator.wakeLock.request("screen");
-          wakeLockRef.addEventListener("release", () => {
-            wakeLockRef = null;
-          });
-        } catch {
-          // Navegador no permitió wake lock
-        }
+          wakeLockRef.addEventListener("release", () => { wakeLockRef = null; });
+        } catch {}
       }
     } else if (wakeLockRef) {
-      try {
-        await wakeLockRef.release();
-      } catch {
-        // Ignorar
-      }
+      try { await wakeLockRef.release(); } catch {}
       wakeLockRef = null;
     }
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      updateWakeLock();
-    }
+    if (document.visibilityState === "visible") updateWakeLock();
   });
 
+  // ===== UI HELPERS =====
   function showToast(msg) {
     const el = $("toast");
     el.textContent = msg;
     el.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      el.hidden = true;
-    }, 2200);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 2400);
   }
 
   function applyThemeAndPrefs() {
@@ -242,13 +413,25 @@
     if (metaTheme) {
       metaTheme.setAttribute("content", state.theme === "dia" ? "#f8f0e1" : "#0b1e17");
     }
-
+    audio.setEnabled(state.soundEnabled);
     $("icon-sun").hidden = state.theme === "dia";
     $("icon-moon").hidden = state.theme !== "dia";
     $("icon-sound-on").hidden = !state.soundEnabled;
     $("icon-sound-off").hidden = state.soundEnabled;
     $("toggle-handoff").checked = state.handoffEnabled;
     $("toggle-wakelock").checked = state.wakeLockEnabled;
+    $("live-my-name").value = state.myLiveName;
+    updateLiveChrome();
+  }
+
+  function setHomeMode(mode) {
+    state.homeMode = mode;
+    $("tab-mode-local").classList.toggle("active", mode === "local");
+    $("tab-mode-live").classList.toggle("active", mode === "live");
+    $("tab-mode-local").setAttribute("aria-selected", String(mode === "local"));
+    $("tab-mode-live").setAttribute("aria-selected", String(mode === "live"));
+    $("panel-mode-local").hidden = mode !== "local";
+    $("panel-mode-live").hidden = mode !== "live";
   }
 
   function setView(viewName) {
@@ -261,21 +444,6 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function avatarColorFor(name) {
-    let hash = 0;
-    for (let i = 0; i < name.length; i++) {
-      hash = (hash * 31 + name.charCodeAt(i)) % AVATAR_COLORS.length;
-    }
-    return AVATAR_COLORS[hash];
-  }
-
-  function currentReader() {
-    if (state.participants.length === 0) return null;
-    const idx = ((state.turnCursor % state.participants.length) + state.participants.length) % state.participants.length;
-    return state.participants[idx];
-  }
-
-  // Renderizado de pantalla de Inicio
   function renderHome() {
     const dayObj = DATA.days[state.day - 1];
     $("selected-day-label").textContent = `Día ${state.day} · ${15 + state.day} dic`;
@@ -328,16 +496,7 @@
         list.appendChild(li);
       });
     }
-
     $("btn-shuffle").hidden = state.participants.length < 2;
-  }
-
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
   }
 
   function addParticipant(rawName) {
@@ -350,15 +509,14 @@
     state.participants.push(clean);
     saveState();
     renderHome();
-    playChime(783.99, 0.22);
+    audio.playBead(1);
   }
 
   function updateProgressBar() {
     const steps = getSteps();
     let fraction = (state.stepIndex + 1) / steps.length;
     if (state.stepIndex === 4 && state.gozoViewMode === "single") {
-      const gozoFrac = (state.gozoIndex + 1) / (DATA.gozos.stanzas.length + 2);
-      fraction = (state.stepIndex + gozoFrac) / steps.length;
+      fraction = (state.stepIndex + (state.gozoIndex + 1) / (DATA.gozos.stanzas.length + 2)) / steps.length;
     }
     $("progress-fill").style.width = `${Math.min(100, Math.max(8, fraction * 100))}%`;
   }
@@ -377,39 +535,47 @@
   function navigateTo(targetStep, targetGozo = -1, { advanceTurn = false, skipHandoff = false } = {}) {
     const steps = getSteps();
     if (targetStep >= steps.length) {
-      finishNovena();
+      finishNovena(true);
       return;
     }
     if (targetStep < 0) {
-      setView("home");
-      renderHome();
+      if (isLive() && isHost()) {
+        renderLobby();
+        setView("lobby");
+        broadcastIfHost();
+      } else {
+        setView("home");
+        renderHome();
+      }
       return;
     }
 
-    if (advanceTurn && state.participants.length > 0) {
-      state.turnCursor = (state.turnCursor + 1) % state.participants.length;
+    const list = currentMembersList();
+    if (advanceTurn && list.length > 0) {
+      state.turnCursor = (state.turnCursor + 1) % list.length;
     }
 
     const isVillancicos = steps[targetStep].type === "villancicos";
+    // En Sala en Vivo NO mostramos pantalla intermedia de "Pásale el celular" porque cada uno tiene el suyo
     const needsHandoff =
+      !isLive() &&
       !skipHandoff &&
       !isVillancicos &&
       state.handoffEnabled &&
-      state.participants.length >= 2 &&
-      !(steps[targetStep].type === "gozos" && state.gozoViewMode === "single" && targetGozo === -1 && targetStep === state.stepIndex);
+      state.participants.length >= 2;
 
     state.pendingTarget = { stepIndex: targetStep, gozoIndex: targetGozo };
 
     if (needsHandoff) {
-      const person = currentReader();
-      const color = avatarColorFor(person);
-      $("handoff-avatar").style.background = color;
+      const personObj = currentReaderObj();
+      const person = personObj ? personObj.name : "";
+      $("handoff-avatar").style.background = avatarColorFor(person);
       $("handoff-avatar").textContent = person.charAt(0).toUpperCase();
       $("handoff-name").textContent = person;
       $("handoff-reading").textContent = describeReadingTarget(targetStep, targetGozo);
       $("handoff-kicker").textContent =
         steps[targetStep].type === "gozos" ? "Gozos · Cambio de voz" : `Paso ${targetStep + 1} de ${steps.length}`;
-      playTurnBell();
+      audio.playTurnBell();
       setView("handoff");
       updateProgressBar();
       return;
@@ -424,48 +590,55 @@
     renderReader();
     setView("reader");
     updateProgressBar();
+    broadcastIfHost();
+
+    if (isLive() && isMyTurn() && getSteps()[stepIndex].type !== "villancicos") {
+      audio.playTurnBell();
+    }
   }
 
   function renderReader() {
     const steps = getSteps();
     const step = steps[state.stepIndex];
     const card = $("reading-card");
-    const reader = currentReader();
+    const readerObj = currentReaderObj();
+    const readerName = readerObj ? readerObj.name : null;
 
     $("step-pill").textContent = `Paso ${state.stepIndex + 1} de ${steps.length} · Día ${state.day}`;
 
-    if (reader && step.type !== "villancicos") {
-      $("reader-pill").hidden = false;
-      $("reader-name-badge").textContent = `Lee: ${reader}`;
-      $("reader-dot").style.background = avatarColorFor(reader);
-    } else if (step.type === "villancicos") {
+    if (step.type === "villancicos") {
       $("reader-pill").hidden = false;
       $("reader-name-badge").textContent = "¡Cantamos todos!";
       $("reader-dot").style.background = "var(--gold)";
+      $("your-turn-banner").hidden = true;
+    } else if (readerName) {
+      $("reader-pill").hidden = false;
+      $("reader-name-badge").textContent = isLive() && isMyTurn() ? "Te toca a ti" : `Lee: ${readerName}`;
+      $("reader-dot").style.background = avatarColorFor(readerName);
+      $("your-turn-banner").hidden = !(isLive() && isMyTurn());
     } else {
       $("reader-pill").hidden = true;
+      $("your-turn-banner").hidden = true;
     }
 
     $("rhythm-bar").hidden = !(step.type === "gozos" || step.type === "villancicos");
+    updateLiveChrome();
 
+    const canNav = canControlNavigation();
     const isLast = state.stepIndex === steps.length - 1;
     $("btn-next-label").textContent = isLast ? "Finalizar Novena" : "Siguiente";
-    $("btn-prev").disabled = state.stepIndex === 0 && (step.type !== "gozos" || state.gozoIndex <= -1);
+    $("btn-next").disabled = !canNav;
+    $("btn-prev").disabled = !canNav || (state.stepIndex === 0 && (step.type !== "gozos" || state.gozoIndex <= -1));
+    $("guest-sync-hint").hidden = !(isLive() && !canNav);
 
     if (step.type === "prayer") {
       const p = step.data;
       const bodyHtml = p.paragraphs.map((text) => `<p>${escapeHtml(text)}</p>`).join("");
       let extraHtml = "";
-      if (p.closing) {
-        extraHtml += `<p class="reading-closing">${escapeHtml(p.closing)}</p>`;
-      }
-      if (p.note) {
-        extraHtml += `<div class="reading-note">${escapeHtml(p.note)}</div>`;
-      }
+      if (p.closing) extraHtml += `<p class="reading-closing">${escapeHtml(p.closing)}</p>`;
+      if (p.note) extraHtml += `<div class="reading-note">${escapeHtml(p.note)}</div>`;
       if (p.counter) {
-        if (!state.beadStates[p.id]) {
-          state.beadStates[p.id] = p.counter.items.map(() => false);
-        }
+        if (!state.beadStates[p.id]) state.beadStates[p.id] = p.counter.items.map(() => false);
         const beadsHtml = p.counter.items
           .map(
             (label, idx) => `
@@ -494,11 +667,15 @@
       card.querySelectorAll(".bead-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           const idx = Number(btn.getAttribute("data-bead-idx"));
+          if (isLive() && !isHost()) {
+            liveRoom.sendAction("bead", { prayerId: p.id, idx });
+            audio.playBead(idx);
+            return;
+          }
           state.beadStates[p.id][idx] = !state.beadStates[p.id][idx];
           btn.classList.toggle("lit", state.beadStates[p.id][idx]);
-          if (state.beadStates[p.id][idx]) {
-            playChime(659.25 + idx * 110, 0.35);
-          }
+          if (state.beadStates[p.id][idx]) audio.playBead(idx);
+          broadcastIfHost();
         });
       });
     } else if (step.type === "day") {
@@ -521,6 +698,7 @@
   function renderGozosCard(card) {
     const g = DATA.gozos;
     const total = g.stanzas.length;
+    const members = currentMembersList();
 
     const toolbar = `
       <div class="gozos-toolbar">
@@ -532,7 +710,6 @@
     `;
 
     let content = "";
-
     if (state.gozoViewMode === "all") {
       const stanzasHtml = g.stanzas
         .map(
@@ -540,7 +717,7 @@
           <div class="gozo-stanza-card">
             <div class="gozo-stanza-meta">
               <span>Estrofa ${idx + 1} de ${total}</span>
-              ${state.participants.length > 0 ? `<span>Lee: ${escapeHtml(state.participants[(state.turnCursor + idx) % state.participants.length])}</span>` : ""}
+              ${members.length > 0 ? `<span>Lee: ${escapeHtml(members[(state.turnCursor + idx) % members.length].name)}</span>` : ""}
             </div>
             ${escapeHtml(st)}
           </div>
@@ -564,45 +741,48 @@
           <p class="chorus-text">${escapeHtml(g.closing)}</p>
         </div>
       `;
+    } else if (state.gozoIndex === -1) {
+      content = `
+        <h2 class="reading-title">Gozos</h2>
+        <p class="reading-subtitle">¡La parte más alegre! Cada persona lee una estrofa y todos respondemos el coro.</p>
+        <div class="reading-divider"></div>
+        <div class="chorus-banner">
+          <span class="chorus-tag">Todos juntos</span>
+          <p class="chorus-text">${escapeHtml(g.introChorus.join("\n"))}</p>
+        </div>
+      `;
+    } else if (state.gozoIndex >= total) {
+      content = `
+        <h2 class="reading-title">Cierre de los Gozos</h2>
+        <p class="reading-subtitle">¡Con voz bien fuerte para despedir los Gozos!</p>
+        <div class="reading-divider"></div>
+        <div class="chorus-banner">
+          <span class="chorus-tag">Todos juntos</span>
+          <p class="chorus-text">${escapeHtml(g.closing)}</p>
+        </div>
+      `;
     } else {
-      if (state.gozoIndex === -1) {
-        content = `
-          <h2 class="reading-title">Gozos</h2>
-          <p class="reading-subtitle">¡La parte más alegre! Cada persona lee una estrofa y todos respondemos el coro.</p>
-          <div class="reading-divider"></div>
-          <div class="chorus-banner">
-            <span class="chorus-tag">Todos juntos</span>
-            <p class="chorus-text">${escapeHtml(g.introChorus.join("\n"))}</p>
-          </div>
-        `;
-      } else if (state.gozoIndex >= total) {
-        content = `
-          <h2 class="reading-title">Cierre de los Gozos</h2>
-          <p class="reading-subtitle">¡Con voz bien fuerte para despedir los Gozos!</p>
-          <div class="reading-divider"></div>
-          <div class="chorus-banner">
-            <span class="chorus-tag">Todos juntos</span>
-            <p class="chorus-text">${escapeHtml(g.closing)}</p>
-          </div>
-        `;
-      } else {
-        content = `
-          <h2 class="reading-title">Gozo ${state.gozoIndex + 1} de ${total}</h2>
-          <div class="reading-divider"></div>
-          <div class="gozo-stanza-card">${escapeHtml(g.stanzas[state.gozoIndex])}</div>
-          <div class="chorus-banner">
-            <span class="chorus-tag">Todos responden</span>
-            <p class="chorus-text">${escapeHtml(g.chorus)}</p>
-          </div>
-        `;
-      }
+      content = `
+        <h2 class="reading-title">Gozo ${state.gozoIndex + 1} de ${total}</h2>
+        <div class="reading-divider"></div>
+        <div class="gozo-stanza-card">${escapeHtml(g.stanzas[state.gozoIndex])}</div>
+        <div class="chorus-banner">
+          <span class="chorus-tag">Todos responden</span>
+          <p class="chorus-text">${escapeHtml(g.chorus)}</p>
+        </div>
+      `;
     }
 
     card.innerHTML = toolbar + content;
     $("btn-toggle-gozo-mode").addEventListener("click", () => {
+      if (isLive() && !isHost()) {
+        liveRoom.sendAction("gozoMode");
+        return;
+      }
       state.gozoViewMode = state.gozoViewMode === "all" ? "single" : "all";
       renderReader();
       updateProgressBar();
+      broadcastIfHost();
     });
   }
 
@@ -632,7 +812,7 @@
     card.innerHTML = `
       <p class="reading-kicker">Villancicos · ¡A cantar todos!</p>
       <h2 class="reading-title">${escapeHtml(song.title)}</h2>
-      <p class="reading-subtitle">${escapeHtml(song.tag)} · Usa las maracas, pandereta o campana abajo</p>
+      <p class="reading-subtitle">${escapeHtml(song.tag)} · Toca maraca, pandereta, cascabel o güiro abajo</p>
       <div class="reading-divider"></div>
       <div class="song-tabs" role="tablist" aria-label="Elegir villancico">${tabsHtml}</div>
       ${lyricsHtml}
@@ -640,13 +820,24 @@
 
     card.querySelectorAll(".song-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.songIndex = Number(btn.getAttribute("data-song-idx"));
+        const idx = Number(btn.getAttribute("data-song-idx"));
+        if (isLive() && !isHost()) {
+          liveRoom.sendAction("song", { songIndex: idx });
+          return;
+        }
+        state.songIndex = idx;
         renderVillancicosCard(card);
+        broadcastIfHost();
       });
     });
   }
 
-  function handleNext() {
+  function handleNext(fromGuest = false) {
+    if (isLive() && !isHost() && !fromGuest) {
+      if (canControlNavigation()) liveRoom.sendAction("next");
+      return;
+    }
+
     const steps = getSteps();
     const step = steps[state.stepIndex];
 
@@ -665,7 +856,12 @@
     navigateTo(state.stepIndex + 1, -1, { advanceTurn: true });
   }
 
-  function handlePrev() {
+  function handlePrev(fromGuest = false) {
+    if (isLive() && !isHost() && !fromGuest) {
+      if (canControlNavigation()) liveRoom.sendAction("prev");
+      return;
+    }
+
     const steps = getSteps();
     const step = steps[state.stepIndex];
 
@@ -682,7 +878,7 @@
     }
   }
 
-  function finishNovena() {
+  function finishNovena(shouldBroadcast = true) {
     if (!state.completedDays.includes(state.day)) {
       state.completedDays.push(state.day);
       state.completedDays.sort((a, b) => a - b);
@@ -698,7 +894,8 @@
       strip.appendChild(div);
     }
     setView("finish");
-    playCelebration();
+    if (shouldBroadcast) broadcastIfHost();
+    audio.playCelebration();
     launchConfetti();
   }
 
@@ -742,6 +939,7 @@
 
   // Índice rápido lateral
   function openIndex() {
+    const allowJump = !isLive() || isHost();
     const stepsList = $("drawer-steps");
     stepsList.innerHTML = "";
     getSteps().forEach((s, idx) => {
@@ -749,9 +947,10 @@
       btn.type = "button";
       btn.className = "drawer-item" + (state.view === "reader" && idx === state.stepIndex ? " active" : "");
       btn.innerHTML = `<span>${idx + 1}. ${escapeHtml(s.short)}</span><span>→</span>`;
+      btn.disabled = !allowJump;
       btn.addEventListener("click", () => {
         closeIndex();
-        commitNavigation(idx, -1);
+        if (allowJump) commitNavigation(idx, -1);
       });
       stepsList.appendChild(btn);
     });
@@ -763,6 +962,7 @@
       btn.type = "button";
       btn.className = "drawer-day-btn" + (d.day === state.day ? " active" : "");
       btn.textContent = `Día ${d.day}`;
+      btn.disabled = !allowJump;
       btn.addEventListener("click", () => {
         state.day = d.day;
         saveState();
@@ -781,6 +981,7 @@
       btn.type = "button";
       btn.className = "drawer-item";
       btn.innerHTML = `<span>${escapeHtml(song.title)}</span><span>♪</span>`;
+      btn.disabled = !allowJump;
       btn.addEventListener("click", () => {
         state.songIndex = idx;
         closeIndex();
@@ -798,12 +999,36 @@
     $("index-drawer").hidden = true;
   }
 
-  // Enlazar eventos
+  function leaveLiveAndGoHome() {
+    liveRoom.leave();
+    setView("home");
+    renderHome();
+    updateLiveChrome();
+  }
+
+  // ===== EVENTOS =====
   function bindEvents() {
+    // Desbloquear y precargar los audios reales en el primer toque
+    const unlockOnce = () => {
+      audio.unlockAndPreload();
+      window.removeEventListener("pointerdown", unlockOnce);
+      window.removeEventListener("keydown", unlockOnce);
+    };
+    window.addEventListener("pointerdown", unlockOnce, { once: true });
+    window.addEventListener("keydown", unlockOnce, { once: true });
+
     $("btn-home").addEventListener("click", () => {
+      if (isLive()) {
+        renderLobby();
+        setView(isHost() ? "lobby" : "reader");
+        return;
+      }
       setView("home");
       renderHome();
     });
+
+    $("tab-mode-local").addEventListener("click", () => setHomeMode("local"));
+    $("tab-mode-live").addEventListener("click", () => setHomeMode("live"));
 
     $("btn-theme").addEventListener("click", () => {
       state.theme = state.theme === "noche" ? "dia" : "noche";
@@ -815,8 +1040,15 @@
       state.soundEnabled = !state.soundEnabled;
       applyThemeAndPrefs();
       saveState();
-      showToast(state.soundEnabled ? "Sonido activado" : "Sonido silenciado");
-      if (state.soundEnabled) playChime(783.99, 0.25);
+      showToast(state.soundEnabled ? "Sonidos reales activados" : "Sonido silenciado");
+      if (state.soundEnabled) audio.playBead(2);
+    });
+
+    $("btn-remote-sfx").addEventListener("click", () => {
+      state.remoteSfxEnabled = !state.remoteSfxEnabled;
+      saveState();
+      updateLiveChrome();
+      showToast(state.remoteSfxEnabled ? "Escuchas instrumentos de todos" : "Solo tus propios instrumentos");
     });
 
     $("btn-font-up").addEventListener("click", () => {
@@ -834,7 +1066,12 @@
     $("btn-index").addEventListener("click", openIndex);
     $("btn-close-index").addEventListener("click", closeIndex);
     $("drawer-backdrop").addEventListener("click", closeIndex);
+    $("btn-drawer-leave-live").addEventListener("click", () => {
+      closeIndex();
+      leaveLiveAndGoHome();
+    });
 
+    // Local participants
     $("add-person-form").addEventListener("submit", (e) => {
       e.preventDefault();
       const input = $("person-input");
@@ -858,7 +1095,7 @@
       saveState();
       renderHome();
       showToast("¡Turnos revueltos!");
-      playChime(659.25, 0.22);
+      audio.playBead(1);
     });
 
     $("toggle-handoff").addEventListener("change", (e) => {
@@ -873,11 +1110,97 @@
     });
 
     $("btn-start").addEventListener("click", () => {
+      audio.unlockAndPreload();
       state.turnCursor = 0;
       state.beadStates = {};
       navigateTo(0, -1, { advanceTurn: false, skipHandoff: state.participants.length < 2 });
     });
 
+    // Sala en vivo
+    $("live-my-name").addEventListener("input", (e) => {
+      state.myLiveName = e.target.value;
+      saveState();
+    });
+
+    $("btn-create-room").addEventListener("click", () => {
+      audio.unlockAndPreload();
+      const name = $("live-my-name").value.trim();
+      if (!name) {
+        $("live-home-error").textContent = "Escribe tu nombre antes de crear la sala.";
+        $("live-home-error").hidden = false;
+        $("live-my-name").focus();
+        return;
+      }
+      state.myLiveName = name;
+      state.view = "lobby";
+      state.stepIndex = 0;
+      state.gozoIndex = -1;
+      state.turnCursor = 0;
+      state.beadStates = {};
+      saveState();
+      liveRoom.createRoom(name, buildSyncPayload());
+      renderLobby();
+      setView("lobby");
+      updateLiveChrome();
+    });
+
+    $("join-room-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      audio.unlockAndPreload();
+      const name = $("live-my-name").value.trim();
+      const code = window.sanitizeRoomCode($("live-room-code").value);
+      if (!name) {
+        $("live-home-error").textContent = "Escribe tu nombre para unirte a la sala.";
+        $("live-home-error").hidden = false;
+        $("live-my-name").focus();
+        return;
+      }
+      if (code.length < 4) {
+        $("live-home-error").textContent = "Escribe el código de la sala (ej. VELA2).";
+        $("live-home-error").hidden = false;
+        $("live-room-code").focus();
+        return;
+      }
+      state.myLiveName = name;
+      saveState();
+      liveRoom.joinRoom(code, name);
+    });
+
+    $("btn-copy-code").addEventListener("click", () => {
+      navigator.clipboard?.writeText(liveRoom.code).then(
+        () => showToast(`Código ${liveRoom.code} copiado`),
+        () => showToast(`Código: ${liveRoom.code}`)
+      );
+    });
+
+    $("btn-copy-link").addEventListener("click", () => {
+      const url = roomShareUrl();
+      navigator.clipboard?.writeText(url).then(
+        () => showToast("¡Enlace de la sala copiado!"),
+        () => showToast(url)
+      );
+    });
+
+    $("btn-share-whatsapp").addEventListener("click", () => {
+      const url = roomShareUrl();
+      const text = `¡Únete a nuestra Novena de Aguinaldos en vivo! Día ${state.day} · Código: ${liveRoom.code}\n${url}`;
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
+    });
+
+    $("toggle-anyone-advance").addEventListener("change", (e) => {
+      liveRoom.setAnyoneCanAdvance(e.target.checked);
+    });
+
+    $("btn-host-start-live").addEventListener("click", () => {
+      audio.unlockAndPreload();
+      state.turnCursor = 0;
+      state.beadStates = {};
+      commitNavigation(0, -1);
+    });
+
+    $("btn-leave-lobby").addEventListener("click", leaveLiveAndGoHome);
+
+    // Handoff local
     $("btn-take-phone").addEventListener("click", () => {
       if (state.pendingTarget) {
         commitNavigation(state.pendingTarget.stepIndex, state.pendingTarget.gozoIndex);
@@ -888,54 +1211,78 @@
       if (state.participants.length > 0) {
         state.turnCursor = (state.turnCursor + 1) % state.participants.length;
         const target = state.pendingTarget || { stepIndex: state.stepIndex, gozoIndex: state.gozoIndex };
-        navigateTo(target.stepIndex, target.gozoIndex, { advanceTurn: false, skipHandoff: false });
+        navigateTo(target.stepIndex, target.gozoIndex);
       }
     });
 
-    $("btn-back-from-handoff").addEventListener("click", () => {
-      handlePrev();
-    });
+    $("btn-back-from-handoff").addEventListener("click", () => handlePrev());
 
-    $("btn-next").addEventListener("click", handleNext);
-    $("btn-prev").addEventListener("click", handlePrev);
+    $("btn-next").addEventListener("click", () => handleNext());
+    $("btn-prev").addEventListener("click", () => handlePrev());
 
     $("btn-sing-more").addEventListener("click", () => {
+      if (isLive() && !isHost()) return;
       commitNavigation(6, -1);
     });
 
     $("btn-finish-home").addEventListener("click", () => {
-      setView("home");
-      renderHome();
+      if (isLive() && isHost()) {
+        renderLobby();
+        setView("lobby");
+        broadcastIfHost();
+      } else if (isLive()) {
+        leaveLiveAndGoHome();
+      } else {
+        setView("home");
+        renderHome();
+      }
     });
 
-    // Instrumentos musicales
+    // Instrumentos reales (local + broadcast en vivo)
     document.querySelectorAll(".inst-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("pointerdown", () => {
+        audio.unlockAndPreload();
         const inst = btn.getAttribute("data-inst");
-        playInstrument(inst);
+        if (!state.soundEnabled) {
+          showToast("Sonido silenciado · Actívalo arriba");
+        } else {
+          audio.playInstrument(inst, false);
+        }
         btn.classList.add("hit");
-        setTimeout(() => btn.classList.remove("hit"), 130);
+        setTimeout(() => btn.classList.remove("hit"), 120);
+        if (isLive()) {
+          liveRoom.sendReaction("inst", inst);
+        }
       });
     });
 
-    // Soporte de teclado
+    // Reacciones en vivo
+    document.querySelectorAll(".react-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const emoji = btn.getAttribute("data-emoji");
+        if (isLive()) {
+          liveRoom.sendReaction("emoji", emoji);
+        } else {
+          spawnFloatingBubble(emoji);
+        }
+      });
+    });
+
+    // Teclado
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") closeIndex();
       if (state.view === "reader" && e.target.tagName !== "INPUT") {
         if (e.key === "ArrowRight") handleNext();
         if (e.key === "ArrowLeft") handlePrev();
-      } else if (state.view === "handoff" && e.key === "Enter") {
-        if (state.pendingTarget) {
-          commitNavigation(state.pendingTarget.stepIndex, state.pendingTarget.gozoIndex);
-        }
+      } else if (state.view === "handoff" && e.key === "Enter" && state.pendingTarget) {
+        commitNavigation(state.pendingTarget.stepIndex, state.pendingTarget.gozoIndex);
       }
     });
 
-    // Gesto swipe en lectura (suave para pasar el celular con una mano)
+    // Gesto swipe
     let touchStartX = 0;
     let touchStartY = 0;
-    const readerEl = $("view-reader");
-    readerEl.addEventListener(
+    $("view-reader").addEventListener(
       "touchstart",
       (e) => {
         if (!e.touches[0]) return;
@@ -944,13 +1291,13 @@
       },
       { passive: true }
     );
-    readerEl.addEventListener(
+    $("view-reader").addEventListener(
       "touchend",
       (e) => {
         if (!e.changedTouches[0]) return;
         const dx = e.changedTouches[0].clientX - touchStartX;
         const dy = e.changedTouches[0].clientY - touchStartY;
-        if (Math.abs(dx) > 72 && Math.abs(dy) < 48) {
+        if (Math.abs(dx) > 72 && Math.abs(dy) < 48 && canControlNavigation()) {
           if (dx < 0) handleNext();
           else handlePrev();
         }
@@ -959,8 +1306,22 @@
     );
   }
 
-  // Arranque
+  // Detectar ?sala=CODIGO en la URL para entrar directo
+  function checkInviteUrl() {
+    const params = new URLSearchParams(window.location.search);
+    const code = window.sanitizeRoomCode(params.get("sala") || "");
+    if (code.length >= 4) {
+      setHomeMode("live");
+      $("live-room-code").value = code;
+      setTimeout(() => {
+        const nameInput = $("live-my-name");
+        if (!nameInput.value.trim()) nameInput.focus();
+      }, 150);
+    }
+  }
+
   applyThemeAndPrefs();
   renderHome();
   bindEvents();
+  checkInviteUrl();
 })();
