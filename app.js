@@ -1,7 +1,7 @@
 (() => {
   const DATA = window.NOVENA_DATA;
   const audio = window.novenaAudio;
-  const STORAGE_KEY = "novena_colombiana_state_v2";
+  const STORAGE_KEY = "novena_colombiana_state_v3";
 
   const AVATAR_COLORS = [
     "#b83c32",
@@ -21,6 +21,21 @@
     guiro: "🎶"
   };
 
+  const INST_NAMES = {
+    maraca: "Maraca",
+    pandereta: "Pandereta",
+    cascabel: "Cascabel",
+    guiro: "Güiro"
+  };
+
+  function todayDateStamp() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
   function detectDefaultDay() {
     const now = new Date();
     if (now.getMonth() === 11 && now.getDate() >= 16 && now.getDate() <= 24) {
@@ -31,7 +46,10 @@
 
   function loadState() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("novena_colombiana_state_v1");
+      const raw =
+        localStorage.getItem(STORAGE_KEY) ||
+        localStorage.getItem("novena_colombiana_state_v2") ||
+        localStorage.getItem("novena_colombiana_state_v1");
       if (raw) return JSON.parse(raw);
     } catch {
       // Ignorar
@@ -40,9 +58,13 @@
   }
 
   const persisted = loadState();
+  const TODAY = todayDateStamp();
+  const sameDaySaved = persisted.dayDateStamp === TODAY && Number(persisted.day) >= 1 && Number(persisted.day) <= 9;
 
   const state = {
-    day: Number(persisted.day) >= 1 && Number(persisted.day) <= 9 ? Number(persisted.day) : detectDefaultDay(),
+    // Siempre abre en el día real del calendario (16-24 dic) salvo que el usuario lo haya cambiado HOY
+    day: sameDaySaved ? Number(persisted.day) : detectDefaultDay(),
+    dayDateStamp: TODAY,
     participants: Array.isArray(persisted.participants) ? persisted.participants : [],
     completedDays: Array.isArray(persisted.completedDays) ? persisted.completedDays : [],
     theme: persisted.theme === "dia" ? "dia" : "noche",
@@ -53,20 +75,30 @@
     wakeLockEnabled: persisted.wakeLockEnabled !== false,
     myLiveName: typeof persisted.myLiveName === "string" ? persisted.myLiveName : "",
     homeMode: "local", // local | live
-    // Sesión
+    // Estado de sesión
     view: "home", // home | lobby | handoff | reader | finish
     stepIndex: 0,
     gozoIndex: -1,
     gozoViewMode: "single",
     songIndex: 0,
-    turnCursor: 0,
+    // Turnos fijos: mapa opcional de slotKey ("s0", "g3", etc.) -> memberId para saltos o reasignaciones
+    slotOverrides: {},
     pendingTarget: null,
     beadStates: {},
-    lastNotifiedTurnKey: ""
+    intentions: [], // [{ id, name, text }]
+    lastNotifiedTurnKey: "",
+    // Instrumento activo para agitar el celular
+    activeInstrument: "maraca",
+    shakeEnabled: false
   };
 
   let wakeLockRef = null;
   let toastTimer = null;
+  let nextArmTimer = null;
+  let nextLockedUntil = 0;
+  let lastShakeAt = 0;
+  let lastAccel = null;
+
   const $ = (id) => document.getElementById(id);
 
   const views = {
@@ -83,6 +115,7 @@
         STORAGE_KEY,
         JSON.stringify({
           day: state.day,
+          dayDateStamp: state.dayDateStamp,
           participants: state.participants,
           completedDays: state.completedDays,
           theme: state.theme,
@@ -115,6 +148,7 @@
     return AVATAR_COLORS[hash];
   }
 
+  // Orden tradicional colombiano de la Novena
   function getSteps() {
     const dayObj = DATA.days[state.day - 1];
     return [
@@ -126,6 +160,96 @@
       { id: "oracion-nino-jesus", short: "Al Niño Jesús", title: "Oración al Niño Jesús", type: "prayer", data: DATA.prayers.ninoJesus },
       { id: "villancicos", short: "Villancicos", title: "Villancicos", type: "villancicos", data: DATA.villancicos }
     ];
+  }
+
+  // ===== TURNOS FIJOS DETERMINÍSTICOS =====
+  // Cada oración y cada estrofa de los Gozos tiene un número de turno fijo (0..15)
+  // para que al ir atrás y adelante los turnos NUNCA se corran ni se reinicien.
+  function readingSlotFor(stepIndex, gozoIndex) {
+    if (stepIndex >= 0 && stepIndex <= 3) {
+      return { slot: stepIndex, key: `s${stepIndex}` };
+    }
+    if (stepIndex === 4) {
+      if (state.gozoViewMode === "all") return null;
+      if (gozoIndex >= 0 && gozoIndex < DATA.gozos.stanzas.length) {
+        return { slot: 4 + gozoIndex, key: `g${gozoIndex}` };
+      }
+      return null; // Inicio y cierre de Gozos: todos juntos
+    }
+    if (stepIndex === 5) {
+      return { slot: 4 + DATA.gozos.stanzas.length, key: "s5" };
+    }
+    return null; // Villancicos: cantamos todos
+  }
+
+  function currentMembersList() {
+    if (isLive()) return liveRoom.members;
+    return state.participants.map((name, i) => ({ id: `local-${i}`, name, isHost: i === 0 }));
+  }
+
+  function readerForSlot(slotInfo) {
+    if (!slotInfo) return null;
+    const list = currentMembersList();
+    if (!list.length) return null;
+    const overrideId = state.slotOverrides[slotInfo.key];
+    if (overrideId) {
+      const found = list.find((m) => m.id === overrideId);
+      if (found) return found;
+    }
+    return list[slotInfo.slot % list.length];
+  }
+
+  function currentSlotInfo() {
+    return readingSlotFor(state.stepIndex, state.gozoIndex);
+  }
+
+  function currentReaderObj() {
+    return readerForSlot(currentSlotInfo());
+  }
+
+  function nextReadingSlotInfo(stepIndex, gozoIndex) {
+    const steps = getSteps();
+    // Avanzar paso a paso hasta encontrar el próximo slot con lector individual
+    let si = stepIndex;
+    let gi = gozoIndex;
+    for (let guard = 0; guard < 20; guard++) {
+      const step = steps[si];
+      if (!step) return null;
+      if (step.type === "gozos" && state.gozoViewMode === "single" && gi < DATA.gozos.stanzas.length) {
+        gi += 1;
+      } else {
+        si += 1;
+        gi = -1;
+      }
+      if (si >= steps.length) return null;
+      const slot = readingSlotFor(si, gi);
+      if (slot) return { slot, stepIndex: si, gozoIndex: gi };
+    }
+    return null;
+  }
+
+  function nextReaderObj() {
+    const nxt = nextReadingSlotInfo(state.stepIndex, state.gozoIndex);
+    if (!nxt) return null;
+    return readerForSlot(nxt.slot);
+  }
+
+  function nextButtonText() {
+    const steps = getSteps();
+    const step = steps[state.stepIndex];
+    if (step && step.type === "gozos" && state.gozoViewMode === "single") {
+      if (state.gozoIndex < DATA.gozos.stanzas.length - 1) {
+        return `Siguiente · Gozo ${state.gozoIndex + 2}`;
+      }
+      if (state.gozoIndex === DATA.gozos.stanzas.length - 1) {
+        return "Siguiente · Cierre Gozos";
+      }
+    }
+    if (state.stepIndex >= steps.length - 1) {
+      return "Finalizar Novena";
+    }
+    const nextStep = steps[state.stepIndex + 1];
+    return `Siguiente · ${nextStep.short}`;
   }
 
   // ===== SALA EN VIVO (TIPO QUIZIZZ) =====
@@ -151,17 +275,6 @@
     return liveRoom.isHost();
   }
 
-  function currentMembersList() {
-    return isLive() ? liveRoom.members : state.participants.map((name, i) => ({ id: `local-${i}`, name, isHost: i === 0 }));
-  }
-
-  function currentReaderObj() {
-    const list = currentMembersList();
-    if (!list.length) return null;
-    const idx = ((state.turnCursor % list.length) + list.length) % list.length;
-    return list[idx];
-  }
-
   function isMyTurn() {
     if (!isLive()) return false;
     const r = currentReaderObj();
@@ -174,6 +287,10 @@
     return Boolean(liveRoom.anyoneCanAdvance || isMyTurn());
   }
 
+  function canManageTurns() {
+    return !isLive() || isHost();
+  }
+
   function buildSyncPayload() {
     return {
       view: state.view === "lobby" ? "lobby" : state.view === "finish" ? "finish" : "reader",
@@ -182,8 +299,9 @@
       gozoIndex: state.gozoIndex,
       gozoViewMode: state.gozoViewMode,
       songIndex: state.songIndex,
-      turnCursor: state.turnCursor,
-      beadStates: state.beadStates
+      slotOverrides: state.slotOverrides,
+      beadStates: state.beadStates,
+      intentions: state.intentions
     };
   }
 
@@ -223,33 +341,40 @@
     if (event.joined) {
       audio.playJoinChime();
       showToast(`${event.joined} se unió a la sala`);
-      if (isHost()) {
-        broadcastIfHost();
-      }
+      if (isHost()) broadcastIfHost();
     } else if (event.left) {
       showToast(`${event.left} salió de la sala`);
-      if (isHost() && members.length > 0 && state.turnCursor >= members.length) {
-        state.turnCursor = 0;
-        broadcastIfHost();
-      }
+      if (isHost()) broadcastIfHost();
     }
     if (state.view === "lobby") renderLobby();
     if (state.view === "reader") renderReader();
+    if (!$("turns-modal").hidden) renderTurnsModal();
     updateLiveChrome();
   }
 
   function applyRemoteState(remote) {
     if (!remote) return;
-    const prevKey = `${state.stepIndex}-${state.gozoIndex}-${state.turnCursor}-${state.view}`;
+    const prevKey = `${state.stepIndex}-${state.gozoIndex}-${state.view}-${JSON.stringify(state.slotOverrides)}`;
+    const prevIntentionsLen = state.intentions.length;
+
     state.day = Number(remote.day) || state.day;
     state.stepIndex = Number(remote.stepIndex) || 0;
     state.gozoIndex = typeof remote.gozoIndex === "number" ? remote.gozoIndex : -1;
     state.gozoViewMode = remote.gozoViewMode === "all" ? "all" : "single";
     state.songIndex = Number(remote.songIndex) || 0;
-    state.turnCursor = Number(remote.turnCursor) || 0;
+    state.slotOverrides = remote.slotOverrides && typeof remote.slotOverrides === "object" ? remote.slotOverrides : {};
     state.beadStates = remote.beadStates || {};
+    state.intentions = Array.isArray(remote.intentions) ? remote.intentions : [];
 
-    const nextKey = `${state.stepIndex}-${state.gozoIndex}-${state.turnCursor}-${remote.view}`;
+    const nextKey = `${state.stepIndex}-${state.gozoIndex}-${remote.view}-${JSON.stringify(state.slotOverrides)}`;
+
+    if (state.intentions.length > prevIntentionsLen) {
+      const latest = state.intentions[state.intentions.length - 1];
+      if (latest) {
+        spawnFloatingBubble(`🕯️ ${escapeHtml(latest.name)}`);
+        audio.playBead(2);
+      }
+    }
 
     if (remote.view === "lobby") {
       renderLobby();
@@ -265,9 +390,8 @@
       }
       updateProgressBar();
 
-      // Si ahora le toca leer a este invitado, sonar campanita + vibración suave
-      if (prevKey !== nextKey && isMyTurn() && getSteps()[state.stepIndex].type !== "villancicos") {
-        const turnKey = `${state.stepIndex}-${state.gozoIndex}-${state.turnCursor}`;
+      if (prevKey !== nextKey && isMyTurn() && currentSlotInfo()) {
+        const turnKey = `${state.stepIndex}-${state.gozoIndex}-${currentSlotInfo().key}-${currentReaderObj()?.id}`;
         if (state.lastNotifiedTurnKey !== turnKey) {
           state.lastNotifiedTurnKey = turnKey;
           audio.playTurnBell();
@@ -277,13 +401,15 @@
         }
       }
     }
+    if (!$("turns-modal").hidden) renderTurnsModal();
     updateLiveChrome();
   }
 
-  function handleGuestAction({ fromId, action, payload }) {
+  function handleGuestAction({ fromId, fromName, action, payload }) {
     if (!isHost()) return;
     const readerObj = currentReaderObj();
     const isGuestTurn = Boolean(readerObj && readerObj.id === fromId);
+
     if (action === "next" && (liveRoom.anyoneCanAdvance || isGuestTurn)) {
       handleNext(true);
     } else if (action === "prev" && (liveRoom.anyoneCanAdvance || isGuestTurn)) {
@@ -307,7 +433,29 @@
       renderReader();
       updateProgressBar();
       broadcastIfHost();
+    } else if (action === "addIntention") {
+      const text = String((payload && payload.text) || "").trim().slice(0, 140);
+      addIntentionEntry(fromName || "Amigo", text);
     }
+  }
+
+  function addIntentionEntry(authorName, text) {
+    const cleanName = String(authorName || "Familia").trim().slice(0, 24) || "Familia";
+    const cleanText = String(text || "").trim().slice(0, 140);
+    state.intentions.push({
+      id: `int-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      text: cleanText
+    });
+    if (state.intentions.length > 40) {
+      state.intentions = state.intentions.slice(-40);
+    }
+    audio.playBead(2);
+    spawnFloatingBubble(`🕯️ ${escapeHtml(cleanName)}`);
+    if (state.view === "reader" && getSteps()[state.stepIndex].id === "oracion-nino-jesus") {
+      renderIntentionsListOnly();
+    }
+    broadcastIfHost();
   }
 
   function handleReaction(payload, isLocal) {
@@ -340,9 +488,11 @@
 
   function updateLiveChrome() {
     const active = isLive();
+    const members = currentMembersList();
     $("topbar-live-badge").hidden = !active;
     $("drawer-live-section").hidden = !active;
     $("reader-live-chip").hidden = !active;
+    $("btn-open-turns").hidden = active || members.length < 2;
     $("live-reactions-row").hidden = !active;
     $("btn-remote-sfx").hidden = !active;
     $("btn-remote-sfx").textContent = state.remoteSfxEnabled ? "Otros: ON" : "Otros: OFF";
@@ -359,16 +509,17 @@
     $("lobby-count").textContent = String(liveRoom.members.length || 1);
     $("lobby-host-controls").hidden = !isHost();
     $("lobby-guest-waiting").hidden = isHost();
+    $("btn-lobby-shuffle").hidden = !(isHost() && liveRoom.members.length >= 2);
     $("toggle-anyone-advance").checked = liveRoom.anyoneCanAdvance;
 
     const ul = $("lobby-members");
     ul.innerHTML = "";
-    liveRoom.members.forEach((m) => {
+    liveRoom.members.forEach((m, idx) => {
       const li = document.createElement("li");
       li.className = "lobby-member" + (m.id === liveRoom.myId ? " is-me" : "");
       const color = avatarColorFor(m.name);
       li.innerHTML = `
-        <span class="person-avatar" style="background:${color}">${escapeHtml(m.name.charAt(0).toUpperCase())}</span>
+        <span class="person-avatar" style="background:${color}">${idx + 1}</span>
         <span>${escapeHtml(m.name)}${m.id === liveRoom.myId ? " (tú)" : ""}</span>
         ${m.isHost ? `<span class="host-crown">Anfitrión</span>` : ""}
       `;
@@ -379,6 +530,195 @@
   function roomShareUrl() {
     const base = window.location.origin + window.location.pathname;
     return `${base}?sala=${encodeURIComponent(liveRoom.code)}`;
+  }
+
+  // ===== MODAL DE TURNOS =====
+  function openTurnsModal() {
+    renderTurnsModal();
+    $("turns-backdrop").hidden = false;
+    $("turns-modal").hidden = false;
+  }
+
+  function closeTurnsModal() {
+    $("turns-backdrop").hidden = true;
+    $("turns-modal").hidden = true;
+  }
+
+  function renderTurnsModal() {
+    const members = currentMembersList();
+    const cur = currentReaderObj();
+    const nxt = nextReaderObj();
+    const slot = currentSlotInfo();
+    const canEdit = canManageTurns();
+
+    $("turns-modal-hint").textContent = canEdit
+      ? "Los turnos son fijos de principio a fin. Toca a alguien para darle la lectura actual."
+      : "Orden fijo de turnos en esta sala.";
+    $("turns-modal-actions").hidden = !canEdit || members.length < 2;
+    $("btn-modal-skip").disabled = !slot;
+
+    const ul = $("turns-list");
+    ul.innerHTML = "";
+    members.forEach((m, idx) => {
+      const isReading = Boolean(cur && cur.id === m.id);
+      const isNext = Boolean(nxt && nxt.id === m.id && !isReading);
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "turn-row-btn" + (isReading ? " is-reading" : "");
+      btn.disabled = !canEdit || !slot;
+      btn.innerHTML = `
+        <span class="turn-row-left">
+          <span class="person-avatar" style="background:${avatarColorFor(m.name)}">${idx + 1}</span>
+          <span class="turn-row-name">${escapeHtml(m.name)}${isLive() && m.id === liveRoom.myId ? " (tú)" : ""}</span>
+        </span>
+        <span class="turn-row-badges">
+          ${isReading ? `<span class="turn-tag active">Leyendo</span>` : ""}
+          ${isNext ? `<span class="turn-tag next">Sigue</span>` : ""}
+          ${!isReading && canEdit && slot ? `<span class="turn-tag pick">Dar turno</span>` : ""}
+        </span>
+      `;
+      btn.addEventListener("click", () => {
+        if (!canEdit || !slot) return;
+        state.slotOverrides[slot.key] = m.id;
+        renderReader();
+        renderTurnsModal();
+        broadcastIfHost(true);
+        showToast(`Turno asignado a ${m.name}`);
+      });
+      li.appendChild(btn);
+      ul.appendChild(li);
+    });
+  }
+
+  function skipSlot(slotInfo) {
+    if (!slotInfo) return null;
+    const members = currentMembersList();
+    if (members.length < 2) return null;
+    const cur = readerForSlot(slotInfo);
+    const curIdx = cur ? members.findIndex((m) => m.id === cur.id) : 0;
+    const nextMember = members[(curIdx + 1) % members.length];
+    state.slotOverrides[slotInfo.key] = nextMember.id;
+    return nextMember;
+  }
+
+  function shuffleCurrentOrder() {
+    if (isLive()) {
+      if (!isHost() || liveRoom.members.length < 2) return;
+      state.slotOverrides = {};
+      liveRoom.shuffleMembers();
+      renderLobby();
+      if (state.view === "reader") renderReader();
+      if (!$("turns-modal").hidden) renderTurnsModal();
+      showToast("¡Orden de turnos revuelto!");
+      audio.playBead(1);
+    } else {
+      if (state.participants.length < 2) return;
+      for (let i = state.participants.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [state.participants[i], state.participants[j]] = [state.participants[j], state.participants[i]];
+      }
+      state.slotOverrides = {};
+      saveState();
+      renderHome();
+      if (state.view === "reader") renderReader();
+      if (!$("turns-modal").hidden) renderTurnsModal();
+      showToast("¡Turnos revueltos!");
+      audio.playBead(1);
+    }
+  }
+
+  // ===== AGITAR CELULAR (SHAKE-TO-PLAY) =====
+  function updateShakeUI() {
+    const btn = $("btn-shake-toggle");
+    if (btn) {
+      btn.textContent = state.shakeEnabled
+        ? `Agitar: ${INST_NAMES[state.activeInstrument] || "ON"}`
+        : "Agitar: OFF";
+      btn.classList.toggle("active-toggle", state.shakeEnabled);
+    }
+    document.querySelectorAll(".inst-btn").forEach((b) => {
+      b.classList.toggle("inst-selected", state.shakeEnabled && b.getAttribute("data-inst") === state.activeInstrument);
+    });
+  }
+
+  function onDeviceMotion(e) {
+    if (!state.shakeEnabled || state.view !== "reader") return;
+    const step = getSteps()[state.stepIndex];
+    if (!step || (step.type !== "gozos" && step.type !== "villancicos")) return;
+
+    const acc = e.accelerationIncludingGravity || e.acceleration;
+    if (!acc || acc.x == null) return;
+    const x = acc.x || 0;
+    const y = acc.y || 0;
+    const z = acc.z || 0;
+
+    let delta = 0;
+    if (lastAccel) {
+      delta = Math.abs(x - lastAccel.x) + Math.abs(y - lastAccel.y) + Math.abs(z - lastAccel.z);
+    }
+    lastAccel = { x, y, z };
+
+    const now = Date.now();
+    if (delta > 16 && now - lastShakeAt > 240) {
+      lastShakeAt = now;
+      triggerInstrument(state.activeInstrument);
+    }
+  }
+
+  async function toggleShakeMode() {
+    if (state.shakeEnabled) {
+      state.shakeEnabled = false;
+      window.removeEventListener("devicemotion", onDeviceMotion);
+      lastAccel = null;
+      updateShakeUI();
+      showToast("Modo agitar desactivado");
+      return;
+    }
+
+    if (typeof window.DeviceMotionEvent === "undefined") {
+      showToast("Este dispositivo no soporta sensor de movimiento");
+      return;
+    }
+
+    if (typeof window.DeviceMotionEvent.requestPermission === "function") {
+      try {
+        const perm = await window.DeviceMotionEvent.requestPermission();
+        if (perm !== "granted") {
+          showToast("Permiso de movimiento denegado");
+          return;
+        }
+      } catch {
+        showToast("No se pudo activar el sensor de movimiento");
+        return;
+      }
+    }
+
+    audio.unlockAndPreload();
+    state.shakeEnabled = true;
+    lastAccel = null;
+    window.addEventListener("devicemotion", onDeviceMotion);
+    updateShakeUI();
+    showToast(`¡Sacude el celular para tocar ${INST_NAMES[state.activeInstrument]}!`);
+  }
+
+  function triggerInstrument(inst) {
+    audio.unlockAndPreload();
+    state.activeInstrument = inst;
+    updateShakeUI();
+    if (!state.soundEnabled) {
+      showToast("Sonido silenciado · Actívalo arriba");
+    } else {
+      audio.playInstrument(inst, false);
+    }
+    const btn = document.querySelector(`.inst-btn[data-inst="${inst}"]`);
+    if (btn) {
+      btn.classList.add("hit");
+      setTimeout(() => btn.classList.remove("hit"), 120);
+    }
+    if (isLive()) {
+      liveRoom.sendReaction("inst", inst);
+    }
   }
 
   // ===== WAKE LOCK =====
@@ -429,6 +769,7 @@
     $("toggle-wakelock").checked = state.wakeLockEnabled;
     $("live-my-name").value = state.myLiveName;
     updateLiveChrome();
+    updateShakeUI();
   }
 
   function setHomeMode(mode) {
@@ -470,6 +811,7 @@
       btn.innerHTML = `<span class="day-num">${d.day}</span><span class="day-date">${15 + d.day} dic</span>`;
       btn.addEventListener("click", () => {
         state.day = d.day;
+        state.dayDateStamp = todayDateStamp();
         saveState();
         renderHome();
       });
@@ -488,15 +830,14 @@
         const li = document.createElement("li");
         li.className = "person-chip";
         const color = avatarColorFor(name);
-        const initial = name.trim().charAt(0).toUpperCase() || "?";
         li.innerHTML = `
-          <span class="person-avatar" style="background:${color}">${initial}</span>
+          <span class="person-avatar" style="background:${color}">${idx + 1}</span>
           <span>${escapeHtml(name)}</span>
           <button type="button" class="person-remove" aria-label="Quitar a ${escapeHtml(name)}">×</button>
         `;
         li.querySelector(".person-remove").addEventListener("click", () => {
           state.participants.splice(idx, 1);
-          if (state.turnCursor >= state.participants.length) state.turnCursor = 0;
+          state.slotOverrides = {};
           saveState();
           renderHome();
         });
@@ -539,7 +880,27 @@
     return step.title;
   }
 
-  function navigateTo(targetStep, targetGozo = -1, { advanceTurn = false, skipHandoff = false } = {}) {
+  function showHandoffFor(targetStep, targetGozo) {
+    const steps = getSteps();
+    const slot = readingSlotFor(targetStep, targetGozo);
+    const personObj = readerForSlot(slot);
+    if (!personObj) {
+      commitNavigation(targetStep, targetGozo);
+      return;
+    }
+    state.pendingTarget = { stepIndex: targetStep, gozoIndex: targetGozo };
+    $("handoff-avatar").style.background = avatarColorFor(personObj.name);
+    $("handoff-avatar").textContent = personObj.name.charAt(0).toUpperCase();
+    $("handoff-name").textContent = personObj.name;
+    $("handoff-reading").textContent = describeReadingTarget(targetStep, targetGozo);
+    $("handoff-kicker").textContent =
+      steps[targetStep].type === "gozos" ? "Gozos · Cambio de voz" : `Paso ${targetStep + 1} de ${steps.length}`;
+    audio.playTurnBell();
+    setView("handoff");
+    updateProgressBar();
+  }
+
+  function navigateTo(targetStep, targetGozo = -1, { skipHandoff = false } = {}) {
     const steps = getSteps();
     if (targetStep >= steps.length) {
       finishNovena(true);
@@ -557,34 +918,16 @@
       return;
     }
 
-    const list = currentMembersList();
-    if (advanceTurn && list.length > 0) {
-      state.turnCursor = (state.turnCursor + 1) % list.length;
-    }
-
-    const isVillancicos = steps[targetStep].type === "villancicos";
-    // En Sala en Vivo NO mostramos pantalla intermedia de "Pásale el celular" porque cada uno tiene el suyo
+    const slot = readingSlotFor(targetStep, targetGozo);
     const needsHandoff =
       !isLive() &&
       !skipHandoff &&
-      !isVillancicos &&
+      Boolean(slot) &&
       state.handoffEnabled &&
       state.participants.length >= 2;
 
-    state.pendingTarget = { stepIndex: targetStep, gozoIndex: targetGozo };
-
     if (needsHandoff) {
-      const personObj = currentReaderObj();
-      const person = personObj ? personObj.name : "";
-      $("handoff-avatar").style.background = avatarColorFor(person);
-      $("handoff-avatar").textContent = person.charAt(0).toUpperCase();
-      $("handoff-name").textContent = person;
-      $("handoff-reading").textContent = describeReadingTarget(targetStep, targetGozo);
-      $("handoff-kicker").textContent =
-        steps[targetStep].type === "gozos" ? "Gozos · Cambio de voz" : `Paso ${targetStep + 1} de ${steps.length}`;
-      audio.playTurnBell();
-      setView("handoff");
-      updateProgressBar();
+      showHandoffFor(targetStep, targetGozo);
       return;
     }
 
@@ -601,7 +944,7 @@
     updateProgressBar();
     broadcastIfHost(true);
 
-    if (isLive() && isMyTurn() && getSteps()[stepIndex].type !== "villancicos") {
+    if (isLive() && isMyTurn() && currentSlotInfo()) {
       audio.playTurnBell();
     }
   }
@@ -610,83 +953,65 @@
     const steps = getSteps();
     const step = steps[state.stepIndex];
     const card = $("reading-card");
+    const slot = currentSlotInfo();
     const readerObj = currentReaderObj();
-    const readerName = readerObj ? readerObj.name : null;
+    const nxtObj = nextReaderObj();
+    const members = currentMembersList();
 
     $("step-pill").textContent = `Paso ${state.stepIndex + 1} de ${steps.length} · Día ${state.day}`;
 
+    // Turn strip: quién lee, quién sigue y botón saltar turno
+    const strip = $("turn-strip");
     if (step.type === "villancicos") {
-      $("reader-pill").hidden = false;
+      strip.hidden = false;
       $("reader-name-badge").textContent = "¡Cantamos todos!";
       $("reader-dot").style.background = "var(--gold)";
+      $("next-reader-pill").hidden = true;
+      $("btn-reader-skip-turn").hidden = true;
       $("your-turn-banner").hidden = true;
-    } else if (readerName) {
-      $("reader-pill").hidden = false;
-      $("reader-name-badge").textContent = isLive() && isMyTurn() ? "Te toca a ti" : `Lee: ${readerName}`;
-      $("reader-dot").style.background = avatarColorFor(readerName);
+    } else if (!slot && step.type === "gozos") {
+      strip.hidden = false;
+      $("reader-name-badge").textContent = "¡Todos juntos!";
+      $("reader-dot").style.background = "var(--gold)";
+      if (nxtObj) {
+        $("next-reader-pill").textContent = `Sigue: ${nxtObj.name}`;
+        $("next-reader-pill").hidden = false;
+      } else {
+        $("next-reader-pill").hidden = true;
+      }
+      $("btn-reader-skip-turn").hidden = true;
+      $("your-turn-banner").hidden = true;
+    } else if (readerObj) {
+      strip.hidden = false;
+      $("reader-name-badge").textContent = isLive() && isMyTurn() ? "Te toca a ti" : `Lee: ${readerObj.name}`;
+      $("reader-dot").style.background = avatarColorFor(readerObj.name);
+      if (nxtObj && members.length >= 2) {
+        $("next-reader-pill").textContent = `Sigue: ${nxtObj.name}`;
+        $("next-reader-pill").hidden = false;
+      } else {
+        $("next-reader-pill").hidden = true;
+      }
+      $("btn-reader-skip-turn").hidden = !(canManageTurns() && members.length >= 2);
       $("your-turn-banner").hidden = !(isLive() && isMyTurn());
     } else {
-      $("reader-pill").hidden = true;
+      strip.hidden = true;
       $("your-turn-banner").hidden = true;
     }
 
     $("rhythm-bar").hidden = !(step.type === "gozos" || step.type === "villancicos");
     updateLiveChrome();
+    updateShakeUI();
 
     const canNav = canControlNavigation();
-    const isLast = state.stepIndex === steps.length - 1;
-    $("btn-next-label").textContent = isLast ? "Finalizar Novena" : "Siguiente";
+    if (!$("btn-next").classList.contains("btn-next-armed")) {
+      $("btn-next-label").textContent = nextButtonText();
+    }
     $("btn-next").disabled = !canNav;
     $("btn-prev").disabled = !canNav || (state.stepIndex === 0 && (step.type !== "gozos" || state.gozoIndex <= -1));
     $("guest-sync-hint").hidden = !(isLive() && !canNav);
 
     if (step.type === "prayer") {
-      const p = step.data;
-      const bodyHtml = p.paragraphs.map((text) => `<p>${escapeHtml(text)}</p>`).join("");
-      let extraHtml = "";
-      if (p.closing) extraHtml += `<p class="reading-closing">${escapeHtml(p.closing)}</p>`;
-      if (p.note) extraHtml += `<div class="reading-note">${escapeHtml(p.note)}</div>`;
-      if (p.counter) {
-        if (!state.beadStates[p.id]) state.beadStates[p.id] = p.counter.items.map(() => false);
-        const beadsHtml = p.counter.items
-          .map(
-            (label, idx) => `
-          <button type="button" class="bead-btn ${state.beadStates[p.id][idx] ? "lit" : ""}" data-bead-idx="${idx}">
-            <span class="candle-dot" aria-hidden="true"></span>
-            <span>${escapeHtml(label)}</span>
-          </button>`
-          )
-          .join("");
-        extraHtml += `
-          <div class="prayer-counter">
-            <p class="prayer-counter-label">${escapeHtml(p.counter.label)}</p>
-            <div class="beads-row">${beadsHtml}</div>
-          </div>`;
-      }
-
-      card.innerHTML = `
-        <p class="reading-kicker">Oración</p>
-        <h2 class="reading-title">${escapeHtml(p.title)}</h2>
-        <p class="reading-subtitle">${escapeHtml(p.subtitle)}</p>
-        <div class="reading-divider"></div>
-        <div class="reading-body">${bodyHtml}</div>
-        ${extraHtml}
-      `;
-
-      card.querySelectorAll(".bead-btn").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const idx = Number(btn.getAttribute("data-bead-idx"));
-          if (isLive() && !isHost()) {
-            liveRoom.sendAction("bead", { prayerId: p.id, idx });
-            audio.playBead(idx);
-            return;
-          }
-          state.beadStates[p.id][idx] = !state.beadStates[p.id][idx];
-          btn.classList.toggle("lit", state.beadStates[p.id][idx]);
-          if (state.beadStates[p.id][idx]) audio.playBead(idx);
-          broadcastIfHost();
-        });
-      });
+      renderPrayerCard(card, step.data);
     } else if (step.type === "day") {
       const d = step.data;
       const bodyHtml = d.paragraphs.map((text) => `<p>${escapeHtml(text)}</p>`).join("");
@@ -704,10 +1029,154 @@
     }
   }
 
+  function renderPrayerCard(card, p) {
+    const bodyHtml = p.paragraphs.map((text) => `<p>${escapeHtml(text)}</p>`).join("");
+    let extraHtml = "";
+
+    if (p.closing) extraHtml += `<p class="reading-closing">${escapeHtml(p.closing)}</p>`;
+
+    if (p.counter) {
+      if (!state.beadStates[p.id]) state.beadStates[p.id] = p.counter.items.map(() => false);
+      const beadsHtml = p.counter.items
+        .map(
+          (label, idx) => `
+        <button type="button" class="bead-btn ${state.beadStates[p.id][idx] ? "lit" : ""}" data-bead-idx="${idx}">
+          <span class="candle-dot" aria-hidden="true"></span>
+          <span>${escapeHtml(label)}</span>
+        </button>`
+        )
+        .join("");
+
+      let basicRefsHtml = "";
+      if (Array.isArray(p.counter.prayerRefs) && p.counter.prayerRefs.length > 0 && DATA.basicPrayers) {
+        const blocks = p.counter.prayerRefs
+          .map((refKey) => DATA.basicPrayers[refKey])
+          .filter(Boolean)
+          .map(
+            (bp) => `
+          <div class="basic-prayer-item">
+            <h4>${escapeHtml(bp.title)}</h4>
+            <p><strong>V.</strong> ${escapeHtml(bp.v)}</p>
+            <p><strong>R.</strong> ${escapeHtml(bp.r)}</p>
+          </div>`
+          )
+          .join("");
+        const summaryLabel =
+          p.counter.prayerRefs.length === 1
+            ? `Ver texto del ${DATA.basicPrayers[p.counter.prayerRefs[0]].title}`
+            : "Ver texto del Padre Nuestro, Ave María y Gloria";
+        basicRefsHtml = `
+          <details class="basic-prayer-drawer">
+            <summary>${escapeHtml(summaryLabel)}</summary>
+            <div class="basic-prayer-body">${blocks}</div>
+          </details>`;
+      }
+
+      extraHtml += `
+        <div class="prayer-counter">
+          <p class="prayer-counter-label">${escapeHtml(p.counter.label)}</p>
+          <div class="beads-row">${beadsHtml}</div>
+          ${basicRefsHtml}
+        </div>`;
+    }
+
+    // Muro de intenciones / velitas en la Oración al Niño Jesús
+    if (p.id === "oracion-nino-jesus") {
+      extraHtml += `
+        <div class="intentions-box">
+          <div class="intentions-head">
+            <h3>🕯️ Muro de velitas e intenciones</h3>
+            <span class="intentions-count" id="intentions-count">${state.intentions.length}</span>
+          </div>
+          <p class="panel-hint" style="margin:0 0 10px">Escribe una petición o agradecimiento (o déjalo vacío para encender una velita en silencio).</p>
+          <form class="intention-form" id="intention-form" autocomplete="off">
+            <input type="text" id="intention-input" class="text-input" placeholder="Ej: Por la salud de la familia..." maxlength="140" />
+            <button type="submit" class="btn-add">Encender 🕯️</button>
+          </form>
+          <ul class="intentions-list" id="intentions-list"></ul>
+        </div>`;
+    } else if (p.note) {
+      extraHtml += `<div class="reading-note">${escapeHtml(p.note)}</div>`;
+    }
+
+    card.innerHTML = `
+      <p class="reading-kicker">Oración</p>
+      <h2 class="reading-title">${escapeHtml(p.title)}</h2>
+      <p class="reading-subtitle">${escapeHtml(p.subtitle)}</p>
+      <div class="reading-divider"></div>
+      <div class="reading-body">${bodyHtml}</div>
+      ${extraHtml}
+    `;
+
+    card.querySelectorAll(".bead-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-bead-idx"));
+        if (isLive() && !isHost()) {
+          liveRoom.sendAction("bead", { prayerId: p.id, idx });
+          audio.playBead(idx);
+          return;
+        }
+        state.beadStates[p.id][idx] = !state.beadStates[p.id][idx];
+        btn.classList.toggle("lit", state.beadStates[p.id][idx]);
+        if (state.beadStates[p.id][idx]) audio.playBead(idx);
+        broadcastIfHost();
+      });
+    });
+
+    if (p.id === "oracion-nino-jesus") {
+      renderIntentionsListOnly();
+      const form = $("intention-form");
+      if (form) {
+        form.addEventListener("submit", (e) => {
+          e.preventDefault();
+          audio.unlockAndPreload();
+          const input = $("intention-input");
+          const text = input.value.trim();
+          input.value = "";
+          if (isLive() && !isHost()) {
+            liveRoom.sendAction("addIntention", { text });
+            audio.playBead(2);
+            showToast("🕯️ Velita enviada al pesebre");
+            return;
+          }
+          const author = isLive()
+            ? liveRoom.myName
+            : (currentReaderObj() ? currentReaderObj().name : "Familia");
+          addIntentionEntry(author, text);
+          showToast("🕯️ Velita encendida");
+        });
+      }
+    }
+  }
+
+  function renderIntentionsListOnly() {
+    const ul = $("intentions-list");
+    const count = $("intentions-count");
+    if (!ul) return;
+    if (count) count.textContent = String(state.intentions.length);
+    if (state.intentions.length === 0) {
+      ul.innerHTML = `<li class="people-empty">Aún no hay velitas encendidas. ¡Enciende la primera!</li>`;
+      return;
+    }
+    ul.innerHTML = state.intentions
+      .slice()
+      .reverse()
+      .map(
+        (item) => `
+      <li class="intention-item">
+        <span class="intention-flame" aria-hidden="true">🕯️</span>
+        <div class="intention-content">
+          <strong>${escapeHtml(item.name)}</strong>
+          <span>${item.text ? escapeHtml(item.text) : "<em>Encendió una velita en silencio</em>"}</span>
+        </div>
+      </li>`
+      )
+      .join("");
+  }
+
   function renderGozosCard(card) {
     const g = DATA.gozos;
     const total = g.stanzas.length;
-    const members = currentMembersList();
 
     const toolbar = `
       <div class="gozos-toolbar">
@@ -721,20 +1190,21 @@
     let content = "";
     if (state.gozoViewMode === "all") {
       const stanzasHtml = g.stanzas
-        .map(
-          (st, idx) => `
+        .map((st, idx) => {
+          const rObj = readerForSlot({ slot: 4 + idx, key: `g${idx}` });
+          return `
           <div class="gozo-stanza-card">
             <div class="gozo-stanza-meta">
               <span>Estrofa ${idx + 1} de ${total}</span>
-              ${members.length > 0 ? `<span>Lee: ${escapeHtml(members[(state.turnCursor + idx) % members.length].name)}</span>` : ""}
+              ${rObj ? `<span>Lee: ${escapeHtml(rObj.name)}</span>` : ""}
             </div>
             ${escapeHtml(st)}
           </div>
           <div class="chorus-banner" style="margin-bottom:14px">
             <span class="chorus-tag">Todos responden</span>
             <p class="chorus-text">${escapeHtml(g.chorus)}</p>
-          </div>`
-        )
+          </div>`;
+        })
         .join("");
 
       content = `
@@ -753,7 +1223,7 @@
     } else if (state.gozoIndex === -1) {
       content = `
         <h2 class="reading-title">Gozos</h2>
-        <p class="reading-subtitle">¡La parte más alegre! Cada persona lee una estrofa y todos respondemos el coro.</p>
+        <p class="reading-subtitle">¡La parte más alegre! Cada persona lee una estrofa y todos cantamos el coro completo.</p>
         <div class="reading-divider"></div>
         <div class="chorus-banner">
           <span class="chorus-tag">Todos juntos</span>
@@ -819,9 +1289,9 @@
       .join("");
 
     card.innerHTML = `
-      <p class="reading-kicker">Villancicos · ¡A cantar todos!</p>
+      <p class="reading-kicker">Villancicos (${songs.length}) · ¡A cantar todos!</p>
       <h2 class="reading-title">${escapeHtml(song.title)}</h2>
-      <p class="reading-subtitle">${escapeHtml(song.tag)} · Toca maraca, pandereta, cascabel o güiro abajo</p>
+      <p class="reading-subtitle">${escapeHtml(song.tag)} · Toca o agita el celular con maraca, pandereta, cascabel o güiro</p>
       <div class="reading-divider"></div>
       <div class="song-tabs" role="tablist" aria-label="Elegir villancico">${tabsHtml}</div>
       ${lyricsHtml}
@@ -841,9 +1311,7 @@
     });
   }
 
-  let nextArmTimer = null;
-  let nextLockedUntil = 0;
-
+  // ===== BOTÓN SIGUIENTE CON DOBLE TOQUE =====
   function disarmNextButton() {
     if (nextArmTimer) {
       clearTimeout(nextArmTimer);
@@ -852,10 +1320,8 @@
     const btn = $("btn-next");
     if (!btn) return;
     btn.classList.remove("btn-next-armed");
-    const steps = getSteps();
-    const isLast = state.stepIndex === steps.length - 1;
     const lbl = $("btn-next-label");
-    if (lbl) lbl.textContent = isLast ? "Finalizar Novena" : "Siguiente";
+    if (lbl) lbl.textContent = nextButtonText();
   }
 
   function handleNextClick() {
@@ -894,15 +1360,12 @@
       if (state.gozoIndex < DATA.gozos.stanzas.length) {
         const nextGozo = state.gozoIndex + 1;
         const isClosing = nextGozo === DATA.gozos.stanzas.length;
-        navigateTo(state.stepIndex, nextGozo, {
-          advanceTurn: !isClosing,
-          skipHandoff: isClosing
-        });
+        navigateTo(state.stepIndex, nextGozo, { skipHandoff: isClosing });
         return;
       }
     }
 
-    navigateTo(state.stepIndex + 1, -1, { advanceTurn: true });
+    navigateTo(state.stepIndex + 1, -1);
   }
 
   function handlePrev(fromGuest = false) {
@@ -944,7 +1407,7 @@
       strip.appendChild(div);
     }
     setView("finish");
-    if (shouldBroadcast) broadcastIfHost();
+    if (shouldBroadcast) broadcastIfHost(true);
     audio.playCelebration();
     launchConfetti();
   }
@@ -1015,6 +1478,7 @@
       btn.disabled = !allowJump;
       btn.addEventListener("click", () => {
         state.day = d.day;
+        state.dayDateStamp = todayDateStamp();
         saveState();
         closeIndex();
         if (state.view === "home") renderHome();
@@ -1051,6 +1515,8 @@
 
   function leaveLiveAndGoHome() {
     liveRoom.leave();
+    state.slotOverrides = {};
+    state.intentions = [];
     setView("home");
     renderHome();
     updateLiveChrome();
@@ -1058,7 +1524,6 @@
 
   // ===== EVENTOS =====
   function bindEvents() {
-    // Desbloquear y precargar los audios reales en el primer toque
     const unlockOnce = () => {
       audio.unlockAndPreload();
       window.removeEventListener("pointerdown", unlockOnce);
@@ -1101,6 +1566,8 @@
       showToast(state.remoteSfxEnabled ? "Escuchas instrumentos de todos" : "Solo tus propios instrumentos");
     });
 
+    $("btn-shake-toggle").addEventListener("click", toggleShakeMode);
+
     $("btn-font-up").addEventListener("click", () => {
       state.fontScale = Math.min(1.4, Number((state.fontScale + 0.1).toFixed(2)));
       applyThemeAndPrefs();
@@ -1121,6 +1588,33 @@
       leaveLiveAndGoHome();
     });
 
+    // Modal de turnos
+    $("reader-live-chip").addEventListener("click", openTurnsModal);
+    $("btn-open-turns").addEventListener("click", openTurnsModal);
+    $("btn-close-turns").addEventListener("click", closeTurnsModal);
+    $("turns-backdrop").addEventListener("click", closeTurnsModal);
+
+    $("btn-modal-skip").addEventListener("click", () => {
+      const nextM = skipSlot(currentSlotInfo());
+      if (nextM) {
+        renderReader();
+        renderTurnsModal();
+        broadcastIfHost(true);
+        showToast(`Turno pasado a ${nextM.name}`);
+      }
+    });
+
+    $("btn-modal-shuffle").addEventListener("click", shuffleCurrentOrder);
+
+    $("btn-reader-skip-turn").addEventListener("click", () => {
+      const nextM = skipSlot(currentSlotInfo());
+      if (nextM) {
+        renderReader();
+        broadcastIfHost(true);
+        showToast(`Turno pasado a ${nextM.name}`);
+      }
+    });
+
     // Local participants
     $("add-person-form").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -1136,17 +1630,8 @@
       addParticipant(btn.getAttribute("data-name"));
     });
 
-    $("btn-shuffle").addEventListener("click", () => {
-      for (let i = state.participants.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [state.participants[i], state.participants[j]] = [state.participants[j], state.participants[i]];
-      }
-      state.turnCursor = 0;
-      saveState();
-      renderHome();
-      showToast("¡Turnos revueltos!");
-      audio.playBead(1);
-    });
+    $("btn-shuffle").addEventListener("click", shuffleCurrentOrder);
+    $("btn-lobby-shuffle").addEventListener("click", shuffleCurrentOrder);
 
     $("toggle-handoff").addEventListener("change", (e) => {
       state.handoffEnabled = e.target.checked;
@@ -1161,9 +1646,10 @@
 
     $("btn-start").addEventListener("click", () => {
       audio.unlockAndPreload();
-      state.turnCursor = 0;
+      state.slotOverrides = {};
       state.beadStates = {};
-      navigateTo(0, -1, { advanceTurn: false, skipHandoff: state.participants.length < 2 });
+      state.intentions = [];
+      navigateTo(0, -1, { skipHandoff: state.participants.length < 2 });
     });
 
     // Sala en vivo
@@ -1185,8 +1671,9 @@
       state.view = "lobby";
       state.stepIndex = 0;
       state.gozoIndex = -1;
-      state.turnCursor = 0;
+      state.slotOverrides = {};
       state.beadStates = {};
+      state.intentions = [];
       saveState();
       liveRoom.createRoom(name, buildSyncPayload());
       renderLobby();
@@ -1243,8 +1730,9 @@
 
     $("btn-host-start-live").addEventListener("click", () => {
       audio.unlockAndPreload();
-      state.turnCursor = 0;
+      state.slotOverrides = {};
       state.beadStates = {};
+      state.intentions = [];
       const openCount = liveRoom.openGuestCount();
       commitNavigation(0, -1);
       if (openCount > 0) {
@@ -1269,14 +1757,16 @@
     });
 
     $("btn-skip-person").addEventListener("click", () => {
-      if (state.participants.length > 0) {
-        state.turnCursor = (state.turnCursor + 1) % state.participants.length;
-        const target = state.pendingTarget || { stepIndex: state.stepIndex, gozoIndex: state.gozoIndex };
-        navigateTo(target.stepIndex, target.gozoIndex);
+      const target = state.pendingTarget || { stepIndex: state.stepIndex, gozoIndex: state.gozoIndex };
+      const slot = readingSlotFor(target.stepIndex, target.gozoIndex);
+      if (skipSlot(slot)) {
+        showHandoffFor(target.stepIndex, target.gozoIndex);
       }
     });
 
-    $("btn-back-from-handoff").addEventListener("click", () => handlePrev());
+    $("btn-back-from-handoff").addEventListener("click", () => {
+      setView("reader");
+    });
 
     $("btn-next").addEventListener("click", () => handleNextClick());
     $("btn-prev").addEventListener("click", () => handlePrev());
@@ -1290,7 +1780,7 @@
       if (isLive() && isHost()) {
         renderLobby();
         setView("lobby");
-        broadcastIfHost();
+        broadcastIfHost(true);
       } else if (isLive()) {
         leaveLiveAndGoHome();
       } else {
@@ -1299,21 +1789,11 @@
       }
     });
 
-    // Instrumentos reales (local + broadcast en vivo)
+    // Instrumentos reales (tocar + seleccionar para modo agitar)
     document.querySelectorAll(".inst-btn").forEach((btn) => {
       btn.addEventListener("pointerdown", () => {
-        audio.unlockAndPreload();
         const inst = btn.getAttribute("data-inst");
-        if (!state.soundEnabled) {
-          showToast("Sonido silenciado · Actívalo arriba");
-        } else {
-          audio.playInstrument(inst, false);
-        }
-        btn.classList.add("hit");
-        setTimeout(() => btn.classList.remove("hit"), 120);
-        if (isLive()) {
-          liveRoom.sendReaction("inst", inst);
-        }
+        triggerInstrument(inst);
       });
     });
 
@@ -1331,19 +1811,19 @@
 
     // Teclado
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeIndex();
+      if (e.key === "Escape") {
+        closeIndex();
+        closeTurnsModal();
+      }
       if (state.view === "reader" && e.target.tagName !== "INPUT") {
-        if (e.key === "ArrowRight") handleNext();
+        if (e.key === "ArrowRight") handleNextClick();
         if (e.key === "ArrowLeft") handlePrev();
       } else if (state.view === "handoff" && e.key === "Enter" && state.pendingTarget) {
         commitNavigation(state.pendingTarget.stepIndex, state.pendingTarget.gozoIndex);
       }
     });
-
-    // Se desactiva el deslizamiento lateral (swipe) para evitar cambios accidentales al hacer scroll.
   }
 
-  // Detectar ?sala=CODIGO en la URL para entrar directo
   function checkInviteUrl() {
     const params = new URLSearchParams(window.location.search);
     const code = window.sanitizeRoomCode(params.get("sala") || "");
@@ -1357,8 +1837,17 @@
     }
   }
 
+  function registerOfflineSW() {
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+  }
+
   applyThemeAndPrefs();
   renderHome();
   bindEvents();
   checkInviteUrl();
+  registerOfflineSW();
 })();

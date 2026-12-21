@@ -1829,3 +1829,312 @@ html[data-theme="dia"] .progress-track {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.02); }
 }
+
+/* ===== TURNOS FIJOS, ORACIONES BÁSICAS, INTENCIONES Y MODO AGITAR ===== */
+
+.reader-meta-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+button.live-room-chip {
+  border: 1px solid rgba(165, 232, 186, 0.35);
+  cursor: pointer;
+  font-family: var(--font-sans);
+}
+
+.turn-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.next-reader-pill {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+}
+
+/* Oraciones básicas desplegables (Gloria, Ave María, Padre Nuestro) */
+.basic-prayer-drawer {
+  margin-top: 12px;
+  text-align: left;
+  border-top: 1px dashed var(--border);
+  padding-top: 10px;
+}
+
+.basic-prayer-drawer summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--gold);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.basic-prayer-drawer summary::-webkit-details-marker {
+  display: none;
+}
+
+.basic-prayer-drawer summary::after {
+  content: "▾";
+  font-size: 0.9rem;
+  transition: transform var(--transition);
+}
+
+.basic-prayer-drawer[open] summary::after {
+  transform: rotate(180deg);
+}
+
+.basic-prayer-body {
+  margin-top: 10px;
+  display: grid;
+  gap: 10px;
+}
+
+.basic-prayer-item {
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+
+.basic-prayer-item h4 {
+  margin: 0 0 6px;
+  font-family: var(--font-serif);
+  font-size: 0.94rem;
+  color: var(--gold);
+}
+
+.basic-prayer-item p {
+  margin: 0 0 6px;
+  font-family: var(--font-sans);
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--text-soft);
+}
+
+.basic-prayer-item p:last-child {
+  margin-bottom: 0;
+}
+
+/* Muro de intenciones / velitas en vivo */
+.intentions-box {
+  margin-top: 20px;
+  padding: 16px 14px;
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+}
+
+.intentions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.intentions-head h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.04rem;
+  color: var(--gold);
+}
+
+.intentions-count {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--chorus-bg);
+  color: var(--gold);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.intention-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.intentions-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.intention-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  animation: fadeSlideIn 220ms ease;
+}
+
+.intention-flame {
+  font-size: 1.15rem;
+  line-height: 1.2;
+  filter: drop-shadow(0 0 6px rgba(234, 185, 92, 0.7));
+}
+
+.intention-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.intention-content strong {
+  color: var(--gold);
+  font-size: 0.82rem;
+}
+
+.intention-content span {
+  color: var(--text-soft);
+  word-break: break-word;
+}
+
+/* Modal de Turnos */
+.turns-modal {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(400px, 92vw);
+  max-height: 82vh;
+  z-index: 42;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
+  overflow: hidden;
+}
+
+.turns-modal-body {
+  padding: 14px 16px 18px;
+  overflow-y: auto;
+}
+
+.turns-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 14px;
+  display: grid;
+  gap: 8px;
+}
+
+.turn-row-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-family: var(--font-sans);
+  cursor: pointer;
+  text-align: left;
+}
+
+.turn-row-btn.is-reading {
+  border-color: var(--gold);
+  background: var(--chorus-bg);
+}
+
+.turn-row-btn:disabled {
+  cursor: default;
+}
+
+.turn-row-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.turn-row-name {
+  font-size: 0.92rem;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.turn-row-badges {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.turn-tag {
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 999px;
+}
+
+.turn-tag.active {
+  background: var(--gold);
+  color: var(--gold-ink);
+}
+
+.turn-tag.next {
+  background: var(--done-bg);
+  color: var(--done-text);
+}
+
+.turn-tag.pick {
+  background: var(--chip-bg);
+  color: var(--text-soft);
+}
+
+.turns-modal-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.turns-modal-actions button {
+  padding: 10px 12px;
+  font-size: 0.84rem;
+}
+
+/* Modo agitar celular */
+.tiny-toggle.active-toggle {
+  background: var(--gold);
+  color: var(--gold-ink);
+  border-color: var(--gold);
+}
+
+.inst-btn.inst-selected {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(234, 185, 92, 0.35);
+}

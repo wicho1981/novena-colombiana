@@ -4,6 +4,24 @@
 window.NOVENA_DATA = {
   guideUrl: "https://colanta.com/wp-content/uploads/Novena-naviden%CC%83a-colanta-2023-1.pdf",
 
+  basicPrayers: {
+    gloria: {
+      title: "Gloria al Padre",
+      v: "Gloria al Padre, y al Hijo, y al Espíritu Santo.",
+      r: "Como era en el principio, ahora y siempre, por los siglos de los siglos. Amén."
+    },
+    aveMaria: {
+      title: "Ave María",
+      v: "Dios te salve, María, llena eres de gracia, el Señor es contigo. Bendita tú eres entre todas las mujeres, y bendito es el fruto de tu vientre, Jesús.",
+      r: "Santa María, Madre de Dios, ruega por nosotros, pecadores, ahora y en la hora de nuestra muerte. Amén."
+    },
+    padreNuestro: {
+      title: "Padre Nuestro",
+      v: "Padre nuestro, que estás en el cielo, santificado sea tu Nombre; venga a nosotros tu reino; hágase tu voluntad en la tierra como en el cielo.",
+      r: "Danos hoy nuestro pan de cada día; perdona nuestras ofensas, como también nosotros perdonamos a los que nos ofenden; no nos dejes caer en la tentación, y líbranos del mal. Amén."
+    }
+  },
+
   prayers: {
     todosLosDias: {
       id: "oracion-todos",
@@ -16,7 +34,8 @@ window.NOVENA_DATA = {
       closing: "Amén.",
       counter: {
         label: "Se reza tres veces el Gloria al Padre",
-        items: ["Gloria 1", "Gloria 2", "Gloria 3"]
+        items: ["Gloria 1", "Gloria 2", "Gloria 3"],
+        prayerRefs: ["gloria"]
       }
     },
 
@@ -29,8 +48,9 @@ window.NOVENA_DATA = {
         "¡Oh dulcísima Madre! Comunicadme algo del profundo recogimiento y divina ternura con que le aguardasteis Vos, para que nos hagáis menos indignos de verle, amarle y adorarle por toda la eternidad. Amén."
       ],
       counter: {
-        label: "Se reza tres veces el Ave María (tradicionalmente nueve)",
-        items: ["Ave María 1", "Ave María 2", "Ave María 3"]
+        label: "Se reza tres veces el Ave María",
+        items: ["Ave María 1", "Ave María 2", "Ave María 3"],
+        prayerRefs: ["aveMaria"]
       }
     },
 
@@ -43,7 +63,8 @@ window.NOVENA_DATA = {
       ],
       counter: {
         label: "Se reza el Padre Nuestro, el Ave María y el Gloria",
-        items: ["Padre Nuestro", "Ave María", "Gloria"]
+        items: ["Padre Nuestro", "Ave María", "Gloria"],
+        prayerRefs: ["padreNuestro", "aveMaria", "gloria"]
       }
     },
 
@@ -174,7 +195,7 @@ window.NOVENA_DATA = {
       "¡Ven a nuestras almas!",
       "¡Ven, no tardes tanto!"
     ],
-    chorus: "¡Ven a nuestras almas! ¡Ven, no tardes tanto!",
+    chorus: "Dulce Jesús mío,\nmi Niño adorado,\n¡Ven a nuestras almas!\n¡Ven, no tardes tanto!",
     stanzas: [
       "¡Oh Sapiencia suma del Dios soberano,\nque a infantil alcance te rebajas sacro!\n¡Oh Divino Niño, ven para enseñarnos\nla prudencia que hace verdaderos sabios!",
       "¡Oh Adonaí potente que a Moisés hablando,\nde Israel al pueblo disteis los mandatos!\n¡Ah! ven prontamente para rescatarnos,\ny que un Niño débil muestre fuerte brazo!",
@@ -407,6 +428,221 @@ window.NOVENA_DATA = {
             "lo mucho que pequé",
             "y en la mansión eterna",
             "un ladito me dé (bis)."
+          ]
+        }
+      ]
+    },
+    {
+      id: "campana",
+      title: "Campana sobre Campana",
+      tag: "Tradicional",
+      sections: [
+        {
+          type: "verse",
+          lines: [
+            "Campana sobre campana,",
+            "y sobre campana una,",
+            "asómate a la ventana,",
+            "verás al Niño en la cuna."
+          ]
+        },
+        {
+          type: "chorus",
+          lines: [
+            "Belén, campanas de Belén,",
+            "que los ángeles tocan,",
+            "¿qué nuevas me traéis?"
+          ]
+        },
+        {
+          type: "verse",
+          lines: [
+            "Recogido tu rebaño,",
+            "¿a dónde vas pastorcillo?",
+            "Voy a llevar al portal",
+            "requesón, manteca y vino."
+          ]
+        },
+        {
+          type: "chorus",
+          lines: [
+            "Belén, campanas de Belén,",
+            "que los ángeles tocan,",
+            "¿qué nuevas me traéis?"
+          ]
+        },
+        {
+          type: "verse",
+          lines: [
+            "Campana sobre campana,",
+            "y sobre campana dos,",
+            "asómate a la ventana,",
+            "porque está naciendo Dios."
+          ]
+        },
+        {
+          type: "chorus",
+          lines: [
+            "Belén, campanas de Belén,",
+            "que los ángeles tocan,",
+            "¿qué nuevas me traéis?"
+          ]
+        }
+      ]
+    },
+    {
+      id: "peces",
+      title: "Los Peces en el Río",
+      tag: "Alegre",
+      sections: [
+        {
+          type: "verse",
+          lines: [
+            "La Virgen se está peinando",
+            "entre cortina y cortina;",
+            "sus cabellos son de oro",
+            "y el peine de plata fina."
+          ]
+        },
+        {
+          type: "chorus",
+          lines: [
+            "Pero mira cómo beben los peces en el río,",
+            "pero mira cómo beben por ver al Dios nacido.",
+            "Beben y beben y vuelven a beber,",
+            "los peces en el río por ver a Dios nacer."
+          ]
+        },
+        {
+          type: "verse",
+          lines: [
+            "La Virgen está lavando",
+            "y tendiendo en el romero;",
+            "los pajaritos cantando",
+            "y el romero floreciendo."
+          ]
+        },
+        {
+          type: "chorus",
+          lines: [
+            "Pero mira cómo beben los peces en el río,",
+            "pero mira cómo beben por ver al Dios nacido.",
+            "Beben y beben y vuelven a beber,",
+            "los peces en el río por ver a Dios nacer."
+          ]
+        },
+        {
+          type: "verse",
+          lines: [
+            "La Virgen se está lavando",
+            "con un poco de jabón;",
+            "se le picaron las manos,",
+            "manos de mi corazón."
+          ]
+        },
+        {
+          type: "chorus",
+          lines: [
+            "Pero mira cómo beben los peces en el río,",
+            "pero mira cómo beben por ver al Dios nacido.",
+            "Beben y beben y vuelven a beber,",
+            "los peces en el río por ver a Dios nacer."
+          ]
+        }
+      ]
+    },
+    {
+      id: "noche-de-paz",
+      title: "Noche de Paz",
+      tag: "Clásico",
+      sections: [
+        {
+          type: "verse",
+          lines: [
+            "Noche de paz, noche de amor,",
+            "todo duerme en derredor;",
+            "entre los astros que esparcen su luz,",
+            "bella anunciando al niñito Jesús,",
+            "brilla la estrella de paz,",
+            "brilla la estrella de paz."
+          ]
+        },
+        {
+          type: "verse",
+          lines: [
+            "Noche de paz, noche de amor,",
+            "oye humilde el fiel pastor,",
+            "coros celestes que anuncian salud,",
+            "gracias y glorias en gran plenitud,",
+            "por nuestro buen Redentor,",
+            "por nuestro buen Redentor."
+          ]
+        },
+        {
+          type: "verse",
+          lines: [
+            "Noche de paz, noche de amor,",
+            "ved qué bello resplandor",
+            "luce en el rostro del Niño Jesús,",
+            "en el pesebre, del mundo la luz,",
+            "astro de eterno fulgor,",
+            "astro de eterno fulgor."
+          ]
+        }
+      ]
+    },
+    {
+      id: "rin-rin",
+      title: "Hacia Belén va una burra (Rin Rin)",
+      tag: "Parrandero",
+      sections: [
+        {
+          type: "verse",
+          lines: [
+            "Hacia Belén va una burra, rin, rin,",
+            "yo me remendaba, yo me remendé,",
+            "yo me eché un remiendo, yo me lo quité,",
+            "cargada de chocolate."
+          ]
+        },
+        {
+          type: "verse",
+          lines: [
+            "Lleva su chocolatera, rin, rin,",
+            "yo me remendaba, yo me remendé,",
+            "yo me eché un remiendo, yo me lo quité,",
+            "su molinillo y su anafre."
+          ]
+        },
+        {
+          type: "chorus",
+          lines: [
+            "María, María, ven acá corriendo,",
+            "que el chocolatillo se lo están comiendo.",
+            "María, María, ven acá volando,",
+            "que el chocolatillo se lo están llevando."
+          ]
+        },
+        {
+          type: "verse",
+          lines: [
+            "En el portal de Belén, rin, rin,",
+            "yo me remendaba, yo me remendé,",
+            "yo me eché un remiendo, yo me lo quité,",
+            "gitanillos han entrado;",
+            "y al Niño que está en la cuna, rin, rin,",
+            "yo me remendaba, yo me remendé,",
+            "yo me eché un remiendo, yo me lo quité,",
+            "los pañales le han quitado."
+          ]
+        },
+        {
+          type: "chorus",
+          lines: [
+            "María, María, ven acá corriendo,",
+            "que el chocolatillo se lo están comiendo.",
+            "María, María, ven acá volando,",
+            "que el chocolatillo se lo están llevando."
           ]
         }
       ]

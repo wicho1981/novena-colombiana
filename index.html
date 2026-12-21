@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261221b" />
+  <link rel="stylesheet" href="./styles.css?v=20261221c" />
 </head>
 <body>
   <div class="ambient-glow" aria-hidden="true"></div>
@@ -240,8 +240,11 @@
 
         <div class="lobby-members-wrap">
           <div class="panel-head" style="margin-bottom:8px">
-            <h3 class="lobby-subtitle">Conectados (<span id="lobby-count">1</span>)</h3>
-            <span class="badge-day" id="lobby-day-pill">Día 3</span>
+            <h3 class="lobby-subtitle">Orden de turnos (<span id="lobby-count">1</span>)</h3>
+            <div style="display:flex;align-items:center;gap:6px">
+              <button type="button" class="text-btn" id="btn-lobby-shuffle" hidden>Revolver</button>
+              <span class="badge-day" id="lobby-day-pill">Día 6</span>
+            </div>
           </div>
           <ul class="lobby-members" id="lobby-members"></ul>
         </div>
@@ -281,7 +284,7 @@
         <p class="handoff-name" id="handoff-name">Mamá</p>
         <div class="handoff-next-box">
           <span class="handoff-next-label">Le toca leer</span>
-          <strong id="handoff-reading">Consideración del Día 3</strong>
+          <strong id="handoff-reading">Consideración del Día 6</strong>
         </div>
 
         <button type="button" class="btn-primary btn-lg" id="btn-take-phone">
@@ -299,14 +302,25 @@
     <section class="view view-reader" id="view-reader" aria-label="Lectura de la Novena">
       <div class="reader-meta">
         <span class="step-pill" id="step-pill">Paso 1 de 7</span>
-        <span class="live-room-chip" id="reader-live-chip" hidden>
-          <span class="live-pulse"></span>
-          <span id="reader-live-chip-text">VELA2 · 1</span>
-        </span>
-        <span class="reader-pill" id="reader-pill" hidden>
+        <div class="reader-meta-right">
+          <button type="button" class="live-room-chip" id="reader-live-chip" hidden title="Ver conectados y turnos">
+            <span class="live-pulse"></span>
+            <span id="reader-live-chip-text">VELA2 · 1</span>
+          </button>
+          <button type="button" class="tiny-toggle" id="btn-open-turns" hidden>Turnos</button>
+        </div>
+      </div>
+
+      <!-- Fila de turno actual + siguiente lector + saltar turno -->
+      <div class="turn-strip" id="turn-strip" hidden>
+        <span class="reader-pill" id="reader-pill">
           <span class="reader-dot" id="reader-dot"></span>
           <span id="reader-name-badge">Mamá</span>
         </span>
+        <span class="next-reader-pill" id="next-reader-pill" hidden>Sigue: Papá</span>
+        <button type="button" class="tiny-toggle" id="btn-reader-skip-turn" hidden title="Cambiar lector de esta parte">
+          Saltar ↻
+        </button>
       </div>
 
       <!-- Banner especial cuando en Sala en Vivo te toca leer a TI -->
@@ -318,13 +332,18 @@
         <!-- Dinámico -->
       </article>
 
-      <!-- Barra de instrumentos reales + reacciones en vivo -->
+      <!-- Barra de instrumentos reales + agitar celular + reacciones en vivo -->
       <div class="rhythm-bar" id="rhythm-bar" hidden>
         <div class="rhythm-head">
-          <span class="rhythm-label">Acompaña con instrumentos reales:</span>
-          <button type="button" class="tiny-toggle" id="btn-remote-sfx" hidden title="Escuchar los instrumentos de otros en la sala">
-            Otros: ON
-          </button>
+          <span class="rhythm-label">Instrumentos reales:</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="tiny-toggle" id="btn-shake-toggle" title="Sacude el celular para tocar el último instrumento">
+              Agitar: OFF
+            </button>
+            <button type="button" class="tiny-toggle" id="btn-remote-sfx" hidden title="Escuchar los instrumentos de otros en la sala">
+              Otros: ON
+            </button>
+          </div>
         </div>
         <div class="rhythm-btns">
           <button type="button" class="inst-btn" data-inst="maraca">
@@ -435,12 +454,34 @@
     </div>
   </aside>
 
+  <!-- Modal de Participantes y Turnos -->
+  <div class="drawer-backdrop" id="turns-backdrop" hidden></div>
+  <section class="turns-modal" id="turns-modal" role="dialog" aria-modal="true" aria-label="Participantes y orden de turnos" hidden>
+    <div class="drawer-head">
+      <h2>Turnos de lectura</h2>
+      <button class="icon-btn" id="btn-close-turns" type="button" aria-label="Cerrar turnos">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+    <div class="turns-modal-body">
+      <p class="panel-hint" id="turns-modal-hint" style="margin-top:0">Los turnos son fijos de principio a fin. Toca a alguien para darle esta lectura.</p>
+      <ul class="turns-list" id="turns-list"></ul>
+      <div class="turns-modal-actions" id="turns-modal-actions">
+        <button type="button" class="btn-secondary" id="btn-modal-skip">Saltar este turno</button>
+        <button type="button" class="btn-secondary" id="btn-modal-shuffle">Revolver orden</button>
+      </div>
+    </div>
+  </section>
+
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
-  <script src="./novena-data.js?v=20261221b"></script>
-  <script src="./audio-engine.js?v=20261221b"></script>
-  <script src="./live-room.js?v=20261221b"></script>
-  <script src="./app.js?v=20261221b"></script>
+  <script src="./novena-data.js?v=20261221c"></script>
+  <script src="./audio-engine.js?v=20261221c"></script>
+  <script src="./live-room.js?v=20261221c"></script>
+  <script src="./app.js?v=20261221c"></script>
 </body>
 </html>

@@ -236,8 +236,10 @@
         }
 
         if (msg.type === "action") {
+          const sender = this.members.find((m) => m.id === conn.peer);
           this.cb.onGuestAction?.({
             fromId: conn.peer,
+            fromName: sender ? sender.name : "Amigo",
             action: msg.action,
             payload: msg.payload
           });
@@ -502,6 +504,19 @@
     setAnyoneCanAdvance(flag) {
       this.anyoneCanAdvance = Boolean(flag);
       if (this.role === "host" && this.lastState) {
+        this.syncState(this.lastState);
+      }
+    }
+
+    shuffleMembers() {
+      if (this.role !== "host" || this.members.length < 2) return;
+      for (let i = this.members.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [this.members[i], this.members[j]] = [this.members[j], this.members[i]];
+      }
+      this.cb.onMembers?.(this.members.slice());
+      this._broadcast({ type: "members", members: this.members });
+      if (this.lastState) {
         this.syncState(this.lastState);
       }
     }
