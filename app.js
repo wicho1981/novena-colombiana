@@ -187,9 +187,9 @@
     };
   }
 
-  function broadcastIfHost() {
-    if (isLive() && isHost()) {
-      liveRoom.syncState(buildSyncPayload());
+  function broadcastIfHost(burstRetry = false) {
+    if (isHost() && liveRoom.code) {
+      liveRoom.syncState(buildSyncPayload(), { burstRetry });
     }
   }
 
@@ -205,9 +205,9 @@
         showToast(message || "Error de conexión");
       }
       if (statusEl) statusEl.textContent = message || "Sin conexión";
-    } else if (status === "connecting") {
+    } else if (status === "connecting" || status === "reconnecting") {
       errEl.hidden = true;
-      if (statusEl) statusEl.textContent = message || "Conectando…";
+      if (statusEl) statusEl.textContent = message || "Reconectando…";
     } else if (status === "connected") {
       errEl.hidden = true;
       if (statusEl) statusEl.textContent = `● ${message || "Conectado"}`;
@@ -394,7 +394,10 @@
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") updateWakeLock();
+    if (document.visibilityState === "visible") {
+      updateWakeLock();
+      liveRoom.resyncIfVisible();
+    }
   });
 
   // ===== UI HELPERS =====
@@ -590,7 +593,7 @@
     renderReader();
     setView("reader");
     updateProgressBar();
-    broadcastIfHost();
+    broadcastIfHost(true);
 
     if (isLive() && isMyTurn() && getSteps()[stepIndex].type !== "villancicos") {
       audio.playTurnBell();
@@ -1195,7 +1198,18 @@
       audio.unlockAndPreload();
       state.turnCursor = 0;
       state.beadStates = {};
+      const openCount = liveRoom.openGuestCount();
       commitNavigation(0, -1);
+      if (openCount > 0) {
+        showToast(`¡Empezando para ${openCount} ${openCount === 1 ? "invitado" : "invitados"}!`);
+      } else {
+        showToast("Aún no hay invitados conectados en esta sala");
+      }
+    });
+
+    $("btn-manual-sync").addEventListener("click", () => {
+      liveRoom.requestSync();
+      showToast("Sincronizando con el anfitrión…");
     });
 
     $("btn-leave-lobby").addEventListener("click", leaveLiveAndGoHome);

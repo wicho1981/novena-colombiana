@@ -31,13 +31,21 @@
       this.hostConn = null;
       this.guestConns = new Map(); // peerId -> DataConnection
       this.members = []; // [{ id, name, isHost }]
-      this.status = "idle"; // idle | connecting | connected | error
+      this.status = "idle"; // idle | connecting | connected | reconnecting | error
       this.anyoneCanAdvance = false;
       this.lastState = null;
+      this.stateSeq = 0;
+      this.lastAppliedSeq = 0;
+      this.syncTimer = null;
+      this.reconnectAttempts = 0;
+      this.manualLeave = false;
+      this.retryTimers = [];
     }
 
+    // Permanece activo mientras exista un rol asignado, evitando que un microcorte
+    // al cambiar de app (ej. ir a WhatsApp) silencie los broadcasts del anfitrión.
     isActive() {
-      return this.role !== null && (this.status === "connected" || this.status === "connecting");
+      return this.role !== null;
     }
 
     isHost() {
@@ -51,15 +59,32 @@
           iceServers: [
             { urls: "stun:stun.l.google.com:19302" },
             { urls: "stun:stun1.l.google.com:19302" },
-            { urls: "stun:stun2.l.google.com:19302" }
+            { urls: "stun:stun2.l.google.com:19302" },
+            { urls: "stun:stun3.l.google.com:19302" },
+            { urls: "stun:stun4.l.google.com:19302" }
           ]
         }
       };
     }
 
+    _clearTimers() {
+      if (this.syncTimer) {
+        clearInterval(this.syncTimer);
+        this.syncTimer = null;
+      }
+      this.retryTimers.forEach((t) => clearTimeout(t));
+      this.retryTimers = [];
+    }
+
     _emitStatus(status, message = "") {
       this.status = status;
-      this.cb.onStatus?.({ status, message, role: this.role, code: this.code, members: this.members.slice() });
+      this.cb.onStatus?.({
+        status,
+        message,
+        role: this.role,
+        code: this.code,
+        members: this.members.slice()
+      });
     }
 
     _checkPeerLoaded() {
@@ -70,15 +95,28 @@
       return true;
     }
 
+    _statePacket() {
+      return {
+        type: "state",
+        seq: this.stateSeq,
+        state: this.lastState,
+        anyoneCanAdvance: this.anyoneCanAdvance,
+        members: this.members
+      };
+    }
+
     // HOST: Crea una sala nueva
     createRoom(hostName, initialState) {
       if (!this._checkPeerLoaded()) return;
       this.leave();
 
+      this.manualLeave = false;
       this.role = "host";
       this.myName = hostName.trim().slice(0, 24) || "Anfitrión";
       this.code = generateCode(5);
       this.lastState = initialState;
+      this.stateSeq = 1;
+      this.lastAppliedSeq = 0;
       this._emitStatus("connecting", "Creando sala en vivo…");
 
       const peerId = PEER_PREFIX + this.code;
@@ -98,41 +136,88 @@
 
       peer.on("error", (err) => {
         if (err && err.type === "unavailable-id") {
-          // Código ocupado; intentar con otro una sola vez
           this.leave();
           this.createRoom(this.myName, this.lastState);
           return;
         }
-        this._emitStatus("error", this._friendlyError(err));
+        // Mantener role = "host" para que los invitados ya conectados sigan recibiendo updates
+        this._emitStatus("reconnecting", this._friendlyError(err));
+        if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
+          setTimeout(() => {
+            try {
+              if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
+                this.peer.reconnect();
+              }
+            } catch {}
+          }, 1500);
+        }
       });
 
       peer.on("disconnected", () => {
+        if (this.manualLeave) return;
+        this._emitStatus("reconnecting", "Reconectando señal de la sala…");
         if (this.peer && !this.peer.destroyed) {
-          this.peer.reconnect();
+          setTimeout(() => {
+            try {
+              if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
+                this.peer.reconnect();
+              }
+            } catch {}
+          }, 800);
         }
       });
     }
 
+    _registerGuestMember(conn, guestName) {
+      const cleanName = String(guestName || "Invitado").trim().slice(0, 24) || "Invitado";
+      this.guestConns.set(conn.peer, conn);
+      const existing = this.members.find((m) => m.id === conn.peer);
+      if (existing) {
+        existing.name = cleanName;
+        return false;
+      }
+      this.members.push({ id: conn.peer, name: cleanName, isHost: false });
+      return true;
+    }
+
     _handleGuestConn(conn) {
-      conn.on("data", (msg) => {
-        if (!msg || typeof msg !== "object") return;
+      conn.on("open", () => {
+        this.guestConns.set(conn.peer, conn);
+      });
+
+      conn.on("data", (raw) => {
+        const msg = this._parseMsg(raw);
+        if (!msg) return;
 
         if (msg.type === "join") {
-          const guestName = String(msg.name || "Invitado").trim().slice(0, 24) || "Invitado";
-          this.guestConns.set(conn.peer, conn);
-          this.members = this.members.filter((m) => m.id !== conn.peer);
-          this.members.push({ id: conn.peer, name: guestName, isHost: false });
-          this.cb.onMembers?.(this.members.slice(), { joined: guestName });
+          const isNew = this._registerGuestMember(conn, msg.name);
+          this.cb.onMembers?.(this.members.slice(), isNew ? { joined: msg.name } : {});
 
-          // Enviar estado actual al recién llegado y avisar a todos
+          // Enviar bienvenida + estado actual inmediatamente
           this._sendTo(conn, {
             type: "welcome",
             code: this.code,
+            seq: this.stateSeq,
             members: this.members,
             state: this.lastState,
             anyoneCanAdvance: this.anyoneCanAdvance
           });
-          this._broadcast({ type: "members", members: this.members, joined: guestName }, conn.peer);
+          this._broadcast(
+            { type: "members", members: this.members, joined: isNew ? msg.name : null },
+            conn.peer
+          );
+          return;
+        }
+
+        if (msg.type === "request-sync") {
+          this.guestConns.set(conn.peer, conn);
+          if (msg.name) {
+            const isNew = this._registerGuestMember(conn, msg.name);
+            if (isNew) {
+              this.cb.onMembers?.(this.members.slice(), { joined: msg.name });
+            }
+          }
+          this._sendTo(conn, this._statePacket());
           return;
         }
 
@@ -160,7 +245,8 @@
       });
 
       const removeGuest = () => {
-        if (!this.guestConns.has(conn.peer)) return;
+        // Evitar que una conexión vieja al cerrarse elimine una reconexión más reciente
+        if (this.guestConns.get(conn.peer) !== conn) return;
         const left = this.members.find((m) => m.id === conn.peer);
         this.guestConns.delete(conn.peer);
         this.members = this.members.filter((m) => m.id !== conn.peer);
@@ -170,6 +256,19 @@
 
       conn.on("close", removeGuest);
       conn.on("error", removeGuest);
+    }
+
+    _parseMsg(raw) {
+      if (!raw) return null;
+      if (typeof raw === "string") {
+        try {
+          const parsed = JSON.parse(raw);
+          return parsed && typeof parsed === "object" ? parsed : null;
+        } catch {
+          return null;
+        }
+      }
+      return typeof raw === "object" ? raw : null;
     }
 
     // GUEST: Unirse con código
@@ -182,86 +281,222 @@
       }
 
       this.leave();
+      this.manualLeave = false;
       this.role = "guest";
       this.code = cleanCode;
       this.myName = guestName.trim().slice(0, 24) || "Invitado";
+      this.lastAppliedSeq = 0;
+      this.reconnectAttempts = 0;
       this._emitStatus("connecting", `Conectando a la sala ${cleanCode}…`);
 
+      this._connectGuestPeer();
+    }
+
+    _connectGuestPeer() {
       const peer = new window.Peer(undefined, this._peerOptions());
       this.peer = peer;
 
       const connectTimeout = setTimeout(() => {
-        if (this.status === "connecting") {
+        if (this.status === "connecting" && !this.manualLeave) {
           this._emitStatus(
             "error",
             "No pudimos conectar con el anfitrión. Verifica el código o prueba cambiando entre datos móviles y Wi-Fi."
           );
         }
-      }, 12000);
+      }, 14000);
 
       peer.on("open", (id) => {
         this.myId = id;
-        const conn = peer.connect(PEER_PREFIX + cleanCode, { reliable: true });
-        this.hostConn = conn;
+        this._openHostConnection(connectTimeout);
+      });
 
-        conn.on("open", () => {
-          conn.send({ type: "join", name: this.myName });
-        });
-
-        conn.on("data", (msg) => {
-          if (!msg || typeof msg !== "object") return;
-          if (msg.type === "welcome") {
-            clearTimeout(connectTimeout);
-            this.members = Array.isArray(msg.members) ? msg.members : [];
-            this.anyoneCanAdvance = Boolean(msg.anyoneCanAdvance);
-            this._emitStatus("connected", `Conectado a ${cleanCode}`);
-            this.cb.onMembers?.(this.members.slice());
-            if (msg.state) this.cb.onStateSync?.(msg.state);
-          } else if (msg.type === "members") {
-            this.members = Array.isArray(msg.members) ? msg.members : [];
-            this.cb.onMembers?.(this.members.slice(), { joined: msg.joined, left: msg.left });
-          } else if (msg.type === "state") {
-            this.anyoneCanAdvance = Boolean(msg.anyoneCanAdvance);
-            if (msg.state) {
-              this.lastState = msg.state;
-              this.cb.onStateSync?.(msg.state);
-            }
-          } else if (msg.type === "reaction") {
-            this.cb.onReaction?.(msg, false);
-          } else if (msg.type === "host-left") {
-            this._emitStatus("error", "El anfitrión cerró la sala.");
-            this.cb.onHostLeft?.();
-          }
-        });
-
-        conn.on("close", () => {
-          clearTimeout(connectTimeout);
-          if (this.status === "connected") {
-            this._emitStatus("error", "Se perdió la conexión con la sala.");
-          }
-        });
-
-        conn.on("error", () => {
-          clearTimeout(connectTimeout);
-          this._emitStatus("error", "Error de conexión con el anfitrión.");
-        });
+      peer.on("disconnected", () => {
+        if (this.manualLeave) return;
+        this._emitStatus("reconnecting", "Reconectando…");
+        if (this.peer && !this.peer.destroyed) {
+          setTimeout(() => {
+            try {
+              if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
+                this.peer.reconnect();
+              }
+            } catch {}
+          }, 1000);
+        }
       });
 
       peer.on("error", (err) => {
         clearTimeout(connectTimeout);
+        if (this.manualLeave) return;
         this._emitStatus("error", this._friendlyError(err));
       });
     }
 
-    syncState(stateObj) {
+    _openHostConnection(connectTimeout) {
+      if (!this.peer || this.peer.destroyed || this.manualLeave) return;
+
+      const conn = this.peer.connect(PEER_PREFIX + this.code, {
+        reliable: true,
+        serialization: "json"
+      });
+      this.hostConn = conn;
+
+      conn.on("open", () => {
+        this.reconnectAttempts = 0;
+        conn.send({ type: "join", name: this.myName });
+        this._startGuestSyncLoop();
+      });
+
+      conn.on("data", (raw) => {
+        const msg = this._parseMsg(raw);
+        if (!msg) return;
+
+        if (msg.type === "welcome") {
+          if (connectTimeout) clearTimeout(connectTimeout);
+          this.members = Array.isArray(msg.members) ? msg.members : [];
+          this.anyoneCanAdvance = Boolean(msg.anyoneCanAdvance);
+          this._emitStatus("connected", `Conectado a ${this.code}`);
+          this.cb.onMembers?.(this.members.slice());
+          if (msg.state) {
+            this.lastAppliedSeq = Number(msg.seq) || 0;
+            this.lastState = msg.state;
+            this.cb.onStateSync?.(msg.state);
+          }
+          return;
+        }
+
+        if (msg.type === "members") {
+          this.members = Array.isArray(msg.members) ? msg.members : [];
+          this.cb.onMembers?.(this.members.slice(), { joined: msg.joined, left: msg.left });
+          return;
+        }
+
+        if (msg.type === "state") {
+          this.anyoneCanAdvance = Boolean(msg.anyoneCanAdvance);
+          if (Array.isArray(msg.members) && msg.members.length > 0) {
+            this.members = msg.members;
+            this.cb.onMembers?.(this.members.slice());
+          }
+          const incomingSeq = Number(msg.seq) || 0;
+          if (msg.state && (incomingSeq === 0 || incomingSeq >= this.lastAppliedSeq)) {
+            this.lastAppliedSeq = incomingSeq;
+            this.lastState = msg.state;
+            this.cb.onStateSync?.(msg.state);
+          }
+          if (this.status !== "connected") {
+            this._emitStatus("connected", `Conectado a ${this.code}`);
+          }
+          return;
+        }
+
+        if (msg.type === "reaction") {
+          this.cb.onReaction?.(msg, false);
+          return;
+        }
+
+        if (msg.type === "host-left") {
+          this.manualLeave = true;
+          this._clearTimers();
+          this._emitStatus("error", "El anfitrión cerró la sala.");
+          this.cb.onHostLeft?.();
+        }
+      });
+
+      const handleDisconnect = () => {
+        if (connectTimeout) clearTimeout(connectTimeout);
+        if (this.manualLeave || this.hostConn !== conn) return;
+        this._tryGuestReconnect();
+      };
+
+      conn.on("close", handleDisconnect);
+      conn.on("error", handleDisconnect);
+    }
+
+    _tryGuestReconnect() {
+      if (this.manualLeave || this.role !== "guest") return;
+      if (this.reconnectAttempts >= 5) {
+        this._emitStatus("error", "Se perdió la conexión con el anfitrión. Toca «Sincronizar» o vuelve a entrar.");
+        return;
+      }
+      this.reconnectAttempts += 1;
+      const delay = Math.min(5000, 1200 * this.reconnectAttempts);
+      this._emitStatus("reconnecting", `Reconectando a ${this.code}… (${this.reconnectAttempts}/5)`);
+      const t = setTimeout(() => {
+        if (this.manualLeave || this.role !== "guest") return;
+        if (this.peer && !this.peer.destroyed) {
+          if (this.peer.disconnected) {
+            try { this.peer.reconnect(); } catch {}
+          }
+          this._openHostConnection(null);
+        } else {
+          this._connectGuestPeer();
+        }
+      }, delay);
+      this.retryTimers.push(t);
+    }
+
+    _startGuestSyncLoop() {
+      if (this.syncTimer) clearInterval(this.syncTimer);
+      // Heartbeat periódico para garantizar que ningún celular se quede atrás en el lobby o al leer
+      this.syncTimer = setInterval(() => {
+        if (this.manualLeave || this.role !== "guest") return;
+        this.requestSync();
+      }, 2500);
+    }
+
+    requestSync() {
+      if (this.role !== "guest") return;
+      if (this.hostConn && this.hostConn.open) {
+        this._sendTo(this.hostConn, { type: "request-sync", name: this.myName });
+      } else if (!this.manualLeave) {
+        this._tryGuestReconnect();
+      }
+    }
+
+    resyncIfVisible() {
+      if (this.manualLeave) return;
+      if (this.role === "host") {
+        if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
+          try { this.peer.reconnect(); } catch {}
+        }
+        if (this.lastState) {
+          this._broadcast(this._statePacket());
+        }
+      } else if (this.role === "guest") {
+        this.requestSync();
+      }
+    }
+
+    syncState(stateObj, { burstRetry = false } = {}) {
       this.lastState = stateObj;
       if (this.role === "host") {
-        this._broadcast({
-          type: "state",
-          state: stateObj,
-          anyoneCanAdvance: this.anyoneCanAdvance
-        });
+        this.stateSeq += 1;
+        const pkt = this._statePacket();
+        this._broadcast(pkt);
+        // Reenvíos cortos al iniciar o cambiar de vista para celulares lentos
+        if (burstRetry) {
+          this.retryTimers.forEach((t) => clearTimeout(t));
+          this.retryTimers = [
+            setTimeout(() => {
+              if (this.role === "host" && this.lastState === stateObj) {
+                this._broadcast(this._statePacket());
+              }
+            }, 450),
+            setTimeout(() => {
+              if (this.role === "host" && this.lastState === stateObj) {
+                this._broadcast(this._statePacket());
+              }
+            }, 1300)
+          ];
+        }
       }
+    }
+
+    openGuestCount() {
+      let n = 0;
+      this.guestConns.forEach((c) => {
+        if (c && c.open) n += 1;
+      });
+      return n;
     }
 
     setAnyoneCanAdvance(flag) {
@@ -273,7 +508,7 @@
 
     sendAction(action, payload = {}) {
       if (this.role === "guest" && this.hostConn && this.hostConn.open) {
-        this.hostConn.send({ type: "action", action, payload });
+        this._sendTo(this.hostConn, { type: "action", action, payload });
       }
     }
 
@@ -289,7 +524,7 @@
       if (this.role === "host") {
         this._broadcast(payload);
       } else if (this.hostConn && this.hostConn.open) {
-        this.hostConn.send(payload);
+        this._sendTo(this.hostConn, payload);
       }
     }
 
@@ -313,12 +548,14 @@
         return `No encontramos la sala "${this.code}". Confirma el código con quien la creó.`;
       }
       if (err.type === "network" || err.type === "server-error") {
-        return "Problema de red conectando al servidor de salas. Intenta nuevamente.";
+        return "Problema de red temporal. Reintentando…";
       }
       return "Error de conexión. Verifica el código e intenta de nuevo.";
     }
 
     leave() {
+      this.manualLeave = true;
+      this._clearTimers();
       if (this.role === "host") {
         this._broadcast({ type: "host-left" });
       }

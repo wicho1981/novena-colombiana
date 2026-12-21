@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=20261221" />
 </head>
 <body>
   <div class="ambient-glow" aria-hidden="true"></div>
@@ -262,7 +262,10 @@
         </div>
 
         <div id="lobby-guest-waiting" class="guest-waiting-box" hidden>
-          Esperando a que el anfitrión empiece la Novena…
+          <p style="margin:0 0 10px">Esperando a que el anfitrión empiece la Novena…</p>
+          <button type="button" class="btn-secondary" id="btn-manual-sync" style="width:100%;padding:10px 14px;font-size:0.86rem">
+            Sincronizar ahora
+          </button>
         </div>
 
         <button type="button" class="text-btn" id="btn-leave-lobby" style="margin-top:12px">Salir de la sala</button>
@@ -435,9 +438,9 @@
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
-  <script src="./novena-data.js"></script>
-  <script src="./audio-engine.js"></script>
-  <script src="./live-room.js"></script>
-  <script src="./app.js"></script>
+  <script src="./novena-data.js?v=20261221"></script>
+  <script src="./audio-engine.js?v=20261221"></script>
+  <script src="./live-room.js?v=20261221"></script>
+  <script src="./app.js?v=20261221"></script>
 </body>
 </html>
