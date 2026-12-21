@@ -1810,3 +1810,22 @@ html[data-theme="dia"] .progress-track {
     transform: translate(-50%, -220px) scale(1.06);
   }
 }
+
+/* Confirmación de doble toque en botón Siguiente (evita saltos accidentales) */
+.reader-nav {
+  margin-top: 24px;
+  gap: 14px;
+  padding-bottom: 10px;
+}
+
+.btn-primary.btn-next-armed {
+  background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
+  color: #fffaf0;
+  box-shadow: 0 0 0 3px rgba(234, 185, 92, 0.55), 0 10px 24px rgba(180, 83, 9, 0.35);
+  animation: gentleArm 0.9s ease-in-out infinite;
+}
+
+@keyframes gentleArm {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.02); }
+}

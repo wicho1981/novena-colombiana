@@ -119,9 +119,9 @@
     const dayObj = DATA.days[state.day - 1];
     return [
       { id: "oracion-todos", short: "Oración inicial", title: "Oración para todos los días", type: "prayer", data: DATA.prayers.todosLosDias },
-      { id: "consideracion", short: dayObj.title, title: `Consideración · ${dayObj.title}`, type: "day", data: dayObj },
       { id: "oracion-virgen", short: "A la Virgen", title: "Oración a la Santísima Virgen", type: "prayer", data: DATA.prayers.virgen },
       { id: "oracion-san-jose", short: "A San José", title: "Oración a San José", type: "prayer", data: DATA.prayers.sanJose },
+      { id: "consideracion", short: dayObj.title, title: `Consideración · ${dayObj.title}`, type: "day", data: dayObj },
       { id: "gozos", short: "Gozos", title: "Gozos", type: "gozos", data: DATA.gozos },
       { id: "oracion-nino-jesus", short: "Al Niño Jesús", title: "Oración al Niño Jesús", type: "prayer", data: DATA.prayers.ninoJesus },
       { id: "villancicos", short: "Villancicos", title: "Villancicos", type: "villancicos", data: DATA.villancicos }
@@ -259,6 +259,10 @@
     } else {
       renderReader();
       if (state.view !== "reader") setView("reader");
+      if (prevKey !== nextKey) {
+        disarmNextButton();
+        nextLockedUntil = Date.now() + 900;
+      }
       updateProgressBar();
 
       // Si ahora le toca leer a este invitado, sonar campanita + vibración suave
@@ -590,6 +594,8 @@
   function commitNavigation(stepIndex, gozoIndex) {
     state.stepIndex = stepIndex;
     state.gozoIndex = gozoIndex;
+    disarmNextButton();
+    nextLockedUntil = Date.now() + 900;
     renderReader();
     setView("reader");
     updateProgressBar();
@@ -835,7 +841,47 @@
     });
   }
 
+  let nextArmTimer = null;
+  let nextLockedUntil = 0;
+
+  function disarmNextButton() {
+    if (nextArmTimer) {
+      clearTimeout(nextArmTimer);
+      nextArmTimer = null;
+    }
+    const btn = $("btn-next");
+    if (!btn) return;
+    btn.classList.remove("btn-next-armed");
+    const steps = getSteps();
+    const isLast = state.stepIndex === steps.length - 1;
+    const lbl = $("btn-next-label");
+    if (lbl) lbl.textContent = isLast ? "Finalizar Novena" : "Siguiente";
+  }
+
+  function handleNextClick() {
+    if (!canControlNavigation()) return;
+    if (Date.now() < nextLockedUntil) return;
+
+    const btn = $("btn-next");
+    if (!btn.classList.contains("btn-next-armed")) {
+      btn.classList.add("btn-next-armed");
+      const steps = getSteps();
+      const isLast = state.stepIndex === steps.length - 1;
+      $("btn-next-label").textContent = isLast ? "¿Finalizar? Toca otra vez" : "¿Listos? Toca otra vez";
+      if (navigator.vibrate) {
+        try { navigator.vibrate(25); } catch {}
+      }
+      clearTimeout(nextArmTimer);
+      nextArmTimer = setTimeout(disarmNextButton, 3500);
+      return;
+    }
+
+    disarmNextButton();
+    handleNext();
+  }
+
   function handleNext(fromGuest = false) {
+    disarmNextButton();
     if (isLive() && !isHost() && !fromGuest) {
       if (canControlNavigation()) liveRoom.sendAction("next");
       return;
@@ -860,6 +906,7 @@
   }
 
   function handlePrev(fromGuest = false) {
+    disarmNextButton();
     if (isLive() && !isHost() && !fromGuest) {
       if (canControlNavigation()) liveRoom.sendAction("prev");
       return;
@@ -971,7 +1018,7 @@
         saveState();
         closeIndex();
         if (state.view === "home") renderHome();
-        else commitNavigation(1, -1);
+        else commitNavigation(3, -1);
         showToast(`Cambiado al ${d.title}`);
       });
       daysWrap.appendChild(btn);
@@ -1231,7 +1278,7 @@
 
     $("btn-back-from-handoff").addEventListener("click", () => handlePrev());
 
-    $("btn-next").addEventListener("click", () => handleNext());
+    $("btn-next").addEventListener("click", () => handleNextClick());
     $("btn-prev").addEventListener("click", () => handlePrev());
 
     $("btn-sing-more").addEventListener("click", () => {
@@ -1293,31 +1340,7 @@
       }
     });
 
-    // Gesto swipe
-    let touchStartX = 0;
-    let touchStartY = 0;
-    $("view-reader").addEventListener(
-      "touchstart",
-      (e) => {
-        if (!e.touches[0]) return;
-        touchStartX = e.touches[0].clientX;
-        touchStartY = e.touches[0].clientY;
-      },
-      { passive: true }
-    );
-    $("view-reader").addEventListener(
-      "touchend",
-      (e) => {
-        if (!e.changedTouches[0]) return;
-        const dx = e.changedTouches[0].clientX - touchStartX;
-        const dy = e.changedTouches[0].clientY - touchStartY;
-        if (Math.abs(dx) > 72 && Math.abs(dy) < 48 && canControlNavigation()) {
-          if (dx < 0) handleNext();
-          else handlePrev();
-        }
-      },
-      { passive: true }
-    );
+    // Se desactiva el deslizamiento lateral (swipe) para evitar cambios accidentales al hacer scroll.
   }
 
   // Detectar ?sala=CODIGO en la URL para entrar directo
